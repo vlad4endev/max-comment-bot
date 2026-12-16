@@ -3711,3 +3711,16 @@
 }
 #view-home .home-err:empty { display: none; }
 #view-home .account-pair-row:empty { display: none; }
+
+.ch-role-tag {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+  white-space: nowrap;
+}
+#btnConnect.hidden { display: none; }

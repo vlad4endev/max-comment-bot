@@ -21,6 +21,7 @@ import {
 } from '../services/channelFullDisconnect'
 import { getRecentAdminActivity } from '../services/adminActivityStore'
 import { adminRuntimeSettingsStore } from '../services/adminRuntimeSettingsStore'
+import { channelAdminPermissionStore } from '../services/channelAdminPermissionStore'
 import { channelNotifyLinkStore } from '../services/channelNotifyLinkStore'
 import { channelRegistry } from '../services/channelRegistry'
 import { disabledAdminStore } from '../services/disabledAdminStore'
@@ -1477,6 +1478,65 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
       settings: extras,
       tg_chain: chains[0] ?? null,
     })
+  })
+
+  secured.get('/channel/:chatId/admins', async (req, res) => {
+    const chatId = parseNonZeroInt(req.params.chatId)
+    if (chatId === null) {
+      res.status(400).json({ error: 'invalid chat_id' })
+      return
+    }
+    const ch = channelRegistry.getChannel(chatId)
+    if (!ch || ch.type !== 'channel') {
+      res.status(404).json({ error: 'channel not found' })
+      return
+    }
+    const members = await listChannelAdminsShort(deps.bot, chatId)
+    const admins = members
+      .filter((m) => !disabledAdminStore.isDisabled(m.user_id))
+      .map((m) => {
+        const username = (m as { username?: string | null }).username
+        return {
+          user_id: m.user_id,
+          name: m.name,
+          username: typeof username === 'string' && username.trim() ? username.trim() : null,
+          is_owner: m.is_owner === true,
+          can_manage_admins: m.is_owner === true || channelAdminPermissionStore.canManageAdmins(chatId, m.user_id),
+        }
+      })
+      .sort((a, b) => Number(b.is_owner) - Number(a.is_owner) || a.name.localeCompare(b.name, 'ru'))
+    res.json({ admins })
+  })
+
+  secured.post('/channel/:chatId/admins/:userId/permissions', async (req, res) => {
+    const chatId = parseNonZeroInt(req.params.chatId)
+    const userId = parsePositiveInt(req.params.userId)
+    if (chatId === null || userId === null || !isRecord(req.body) || typeof req.body.can_manage_admins !== 'boolean') {
+      res.status(400).json({ error: 'invalid request' })
+      return
+    }
+    const ch = channelRegistry.getChannel(chatId)
+    if (!ch || ch.type !== 'channel') {
+      res.status(404).json({ error: 'channel not found' })
+      return
+    }
+    const members = await listChannelAdminsShort(deps.bot, chatId)
+    const target = members.find((m) => m.user_id === userId)
+    if (!target) {
+      res.status(404).json({ error: 'user is not an admin of this channel' })
+      return
+    }
+    if (target.is_owner === true) {
+      res.status(400).json({ error: 'owner always manages admins' })
+      return
+    }
+    channelAdminPermissionStore.setCanManageAdmins(chatId, userId, req.body.can_manage_admins)
+    logger.info('admin panel: channel admin permission changed', {
+      chatId,
+      userId,
+      can_manage_admins: req.body.can_manage_admins,
+    })
+    res.json({ ok: true, user_id: userId, can_manage_admins: req.body.can_manage_admins })
   })
 
   secured.post('/channel/:chatId/settings', async (req, res) => {

@@ -21,6 +21,7 @@ import {
   channelSettingsStore,
   parseManagerUrlInput,
 } from '../services/channelSettingsStore'
+import { channelAdminPermissionStore } from '../services/channelAdminPermissionStore'
 import { disabledAdminStore } from '../services/disabledAdminStore'
 import {
   resolveCanonicalChannelChatId,
@@ -566,6 +567,25 @@ async function isUserOwnerOfChannel(bot: Bot, channelChatId: number, userId: num
       return false
     }
   })
+}
+
+interface ChannelAdminAccess {
+  owner: boolean
+  canManageAdmins: boolean
+}
+
+/** Owner (or bot operator) manages admins freely; other admins need the right granted in the admin panel. */
+async function resolveChannelAdminAccess(
+  bot: Bot,
+  channelChatId: number,
+  userId: number,
+): Promise<ChannelAdminAccess> {
+  const owner =
+    userId === config.ownerUserId || (await isUserOwnerOfChannel(bot, channelChatId, userId))
+  return {
+    owner,
+    canManageAdmins: owner || channelAdminPermissionStore.canManageAdmins(channelChatId, userId),
+  }
 }
 
 async function isUserAdminOfChannel(
@@ -1418,13 +1438,15 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
             }
           }
           const pending = stateManager.isChannelPendingAdminRights(chatId)
+          const access = await resolveChannelAdminAccess(deps.bot, chatId, userId)
           return {
             chat_id: chatId,
             title: reg?.title ?? null,
             subscribers,
             avatar_url,
             status: pending ? ('pending' as const) : ('active' as const),
-            is_owner: await isUserOwnerOfChannel(deps.bot, chatId, userId),
+            is_owner: access.owner,
+            can_manage_admins: access.canManageAdmins,
             stats: channelActivityStats(chatId, sinceIso, pendingByChat.get(Math.abs(chatId)) ?? 0),
           }
         }),
@@ -1530,6 +1552,11 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
         res.status(403).json({ error: 'Доступ запрещён' })
         return
       }
+      const access = await resolveChannelAdminAccess(deps.bot, chatId, userId)
+      if (!access.canManageAdmins) {
+        res.status(403).json({ error: 'Нет прав на управление администраторами канала' })
+        return
+      }
       const members = await listChannelAdminsForMiniApp(deps.bot, chatId)
       const linkedIds = new Set(channelNotifyLinkStore.getUserIdsForChannel(chatId))
       const admins = members
@@ -1615,6 +1642,7 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       const invite_url_telegram = buildTelegramNotifyInviteUrlForMaxChannel(chatId)
       res.json({
         admins,
+        can_remove: access.owner,
         invite_url,
         ...(invite_url_telegram ? { invite_url_telegram } : {}),
       })
@@ -1689,6 +1717,11 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     try {
       if (!(await isUserChannelAdmin(deps.bot, chatId, input.actorUserId))) {
         res.status(403).json({ error: 'Доступ запрещён' })
+        return
+      }
+      const actorAccess = await resolveChannelAdminAccess(deps.bot, chatId, input.actorUserId)
+      if (!actorAccess.owner) {
+        res.status(403).json({ error: 'Отключать администраторов может только создатель канала' })
         return
       }
       if (input.targetPlatform === 'telegram') {

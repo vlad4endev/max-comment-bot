@@ -5,6 +5,7 @@ import { purgeChannelFromAdminState } from '../api/adminPanelState'
 import { logger } from '../utils/logger'
 import { fetchBotChatMember, isBotAdminOrOwner } from './botChannelMembership'
 import { channelNotifyLinkStore } from './channelNotifyLinkStore'
+import { channelAdminPermissionStore } from './channelAdminPermissionStore'
 import { channelRegistry } from './channelRegistry'
 import { channelSettingsStore } from './channelSettingsStore'
 import { clearAdminJoinNotifiedForChannel } from './channelAdminJoinNotified'
@@ -96,6 +97,7 @@ export async function purgeAllChannelData(chatId: number): Promise<void> {
 
   channelNotifyLinkStore.removeAllForChannel(chatId)
   channelSettingsStore.removeChannel(chatId)
+  channelAdminPermissionStore.removeChannel(chatId)
 
   const postIds = postStore.removePostsForChatId(chatId)
   commentStore.removeCommentsByPostIds(new Set(postIds))

@@ -1315,8 +1315,9 @@
                   ? 'подключён'
                   : 'не подключён'
             var adminPlatform = tgOnly ? 'telegram' : 'max'
-            var removeBtn =
-              '<button type="button" class="btn-admin-disable" data-channel-id="' +
+            var removeBtn = data.can_remove === false
+              ? ''
+              : '<button type="button" class="btn-admin-disable" data-channel-id="' +
               esc(String(ch.chat_id)) +
               '" data-admin-user-id="' +
               esc(String(a.user_id)) +
@@ -1704,7 +1705,7 @@
         if (role === 'owner') {
           badge.classList.add('role-pill', 'owner')
           badge.textContent = 'Создатель'
-        } else if (role === 'admin') {
+        } else if (role === 'admin' || role === 'manager') {
           badge.classList.add('role-pill')
           badge.textContent = 'Администратор'
         } else {
@@ -1733,17 +1734,24 @@
         channelsCache = []
         if (data.bot_nickname) botNick = '@' + String(data.bot_nickname).replace(/^@/, '')
         var all = data.channels || []
-        // Platform without owner info (Telegram): every channel is treated as the user's own.
+        // Telegram has no owner info: every channel is treated as the user's own.
+        // MAX: owners, plus admins who were granted "manage admins" in the admin panel.
         var owned = inTelegram
           ? all
           : all.filter(function (ch) {
-              return ch.is_owner === true
+              return ch.is_owner === true || ch.can_manage_admins === true
             })
-        var role = inTelegram || owned.length || !all.length ? 'owner' : 'admin'
+        var hasOwned = inTelegram || all.some(function (ch) { return ch.is_owner === true })
+        var role = hasOwned || !all.length ? 'owner' : owned.length ? 'manager' : 'admin'
         homeRole = role
         setRolePill(all.length ? role : null)
 
-        showHomeSection('homeChannelsBlock', role === 'owner')
+        showHomeSection('homeChannelsBlock', role === 'owner' || role === 'manager')
+        showHomeSection('homeOwnerLinks', role === 'owner')
+        var connectBtn = document.getElementById('btnConnect')
+        if (connectBtn) connectBtn.classList.toggle('hidden', role === 'manager')
+        var channelsTitle = document.getElementById('homeChannelsTitle')
+        if (channelsTitle) channelsTitle.textContent = role === 'manager' ? 'Каналы' : 'Мои каналы'
         if (role === 'admin' && !inTelegram) {
           // Admins manage only the bookings queue; channels stay in the cache for settings sheets.
           all.forEach(function (ch) {
@@ -1779,7 +1787,7 @@
               esc(avUrl) +
               '" alt="" /></div>'
             : '<div class="ch-icon">' + esc(initials(title)) + '</div>'
-          var gearBtn = inTelegram
+          var gearBtn = inTelegram || ch.is_owner !== true
             ? ''
             : '<button type="button" class="ch-gear-btn" ' +
               'onclick="openChannelSettings(' +
@@ -1809,6 +1817,9 @@
             '</div><div class="ch-subs">' +
             esc(subs) +
             '</div></div>' +
+            (!inTelegram && ch.is_owner !== true
+              ? '<span class="ch-role-tag" title="Право выдано создателем канала">доступ выдан</span>'
+              : '') +
             '<span class="status-dot ' +
             dotClass +
             '" title="' +

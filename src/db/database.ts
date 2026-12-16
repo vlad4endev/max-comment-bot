@@ -225,6 +225,15 @@ function initSchema(targetDb: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_channel_subscribers_user ON channel_subscribers(user_id);
     CREATE INDEX IF NOT EXISTS idx_channel_subscribers_channel ON channel_subscribers(channel_chat_id);
 
+    CREATE TABLE IF NOT EXISTS channel_admin_permissions (
+      channel_chat_id      INTEGER NOT NULL,
+      user_id              INTEGER NOT NULL,
+      can_manage_admins    INTEGER NOT NULL DEFAULT 0,
+      granted_by           INTEGER,
+      updated_at           TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (channel_chat_id, user_id)
+    );
+
     CREATE TABLE IF NOT EXISTS channel_subscribers_sync (
       channel_chat_id      INTEGER PRIMARY KEY,
       last_synced_at       TEXT NOT NULL,

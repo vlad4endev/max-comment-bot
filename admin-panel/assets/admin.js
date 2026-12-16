@@ -2461,6 +2461,71 @@
     paintChannelsList(main);
   }
 
+  function loadChannelAdminsTab(chatId, slot) {
+    var host = qs('#chAdminsList', slot);
+    if (!host) return;
+    getJson('/channel/' + encodeURIComponent(String(chatId)) + '/admins')
+      .then(function (data) {
+        if (channelDetailTab !== 'admins' || selectedChannelId !== chatId) return;
+        var admins = (data && data.admins) || [];
+        if (!admins.length) {
+          host.innerHTML = '<p class="muted">Не удалось получить список администраторов канала.</p>';
+          return;
+        }
+        var html = '<div class="ch-admin-list">';
+        admins.forEach(function (a) {
+          var initials = String(a.name || '?').trim().split(/\s+/).slice(0, 2).map(function (w) { return w.charAt(0); }).join('').toUpperCase() || '?';
+          html += '<div class="ch-admin-row" data-user-id="' + esc(String(a.user_id)) + '">';
+          html += '<div class="ch-admin-av">' + esc(initials) + '</div>';
+          html += '<div class="ch-admin-meta"><div class="ch-admin-name">' + esc(a.name || ('ID ' + a.user_id)) + '</div>';
+          html += '<div class="ch-admin-sub muted text-sm">' + (a.username ? '@' + esc(a.username) + ' · ' : '') + 'ID ' + esc(String(a.user_id)) + '</div></div>';
+          if (a.is_owner) {
+            html += '<span class="ch-admin-owner-badge">Создатель</span>';
+          } else {
+            html += '<div class="ch-admin-perm"><span class="ch-admin-perm-label">Может добавлять администраторов</span>';
+            html += '<div class="switch' + (a.can_manage_admins ? ' on' : '') + '" role="switch" tabindex="0" aria-checked="' + (a.can_manage_admins ? 'true' : 'false') + '"></div></div>';
+          }
+          html += '</div>';
+        });
+        html += '</div>';
+        host.innerHTML = html;
+        qsa('.ch-admin-row', host).forEach(function (row) {
+          var sw = qs('.switch', row);
+          if (!sw) return;
+          var userId = row.getAttribute('data-user-id');
+          function flip() {
+            if (sw.getAttribute('data-busy') === '1') return;
+            var next = !sw.classList.contains('on');
+            sw.classList.toggle('on', next);
+            sw.setAttribute('aria-checked', next ? 'true' : 'false');
+            sw.setAttribute('data-busy', '1');
+            postJson('/channel/' + encodeURIComponent(String(chatId)) + '/admins/' + encodeURIComponent(String(userId)) + '/permissions', { can_manage_admins: next })
+              .then(function () {
+                showToast(next ? 'Право выдано' : 'Право снято', 'success');
+              })
+              .catch(function (e) {
+                sw.classList.toggle('on', !next);
+                sw.setAttribute('aria-checked', !next ? 'true' : 'false');
+                showToast(e.message || 'Ошибка', 'error');
+              })
+              .then(function () {
+                sw.removeAttribute('data-busy');
+              });
+          }
+          sw.addEventListener('click', flip);
+          sw.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              flip();
+            }
+          });
+        });
+      })
+      .catch(function (e) {
+        host.innerHTML = '<p class="muted">Ошибка: ' + esc((e && e.message) || String(e)) + '</p>';
+      });
+  }
+
   function loadChannelDetail(chatId) {
     var slot = qs('#channelDetail');
     if (!slot) return;
@@ -2503,6 +2568,10 @@
           '<button type="button" class="tab' +
           (channelDetailTab === 'antispam' ? ' active' : '') +
           '" data-tab="antispam">Антиспам</button>';
+        html +=
+          '<button type="button" class="tab' +
+          (channelDetailTab === 'admins' ? ' active' : '') +
+          '" data-tab="admins">Администраторы</button>';
         html += '</div>';
         if (channelDetailTab === 'stats') {
           html += '<div class="stats-grid">';
@@ -2527,6 +2596,9 @@
           html += renderRecentComments(detail.recent_comments || []);
         } else if (channelDetailTab === 'settings') {
           html += renderChannelSettingsPanel(settings, channelSettingsEditing);
+        } else if (channelDetailTab === 'admins') {
+          html +=
+            '<div class="ch-admins-tab"><p class="muted text-sm mb-sm">Администраторы канала в MAX. Включите право «Может добавлять администраторов» — тогда этот человек увидит канал в мини-приложении, список админов и ссылку-приглашение. Создатель канала управляет администраторами всегда.</p><div id="chAdminsList"><p class="muted">Загрузка…</p></div></div>';
         } else {
           html += renderChannelAntispamPanel(settings, channelAntispamEditing);
         }
@@ -2542,6 +2614,9 @@
             loadChannelDetail(chatId);
           });
         });
+        if (channelDetailTab === 'admins') {
+          loadChannelAdminsTab(chatId, slot);
+        }
         var btnRef = qs('#btnRefreshBtns', slot);
         var refreshStatusEl = qs('#refreshButtonsStatus', slot);
         function setRefreshStatus(text, isError) {
