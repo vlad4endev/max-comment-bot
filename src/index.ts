@@ -39,6 +39,7 @@ import {
 } from './services/channelPoller'
 import { startCommentButtonRetryLoop } from './services/commentButtonRetryQueue'
 import { startPostLinkAutoRecovery } from './services/postLinkAutoRecovery'
+import { startUploadsGc } from './services/uploadsGc'
 import { postStore } from './services/postStore'
 import { userMiniappSettingsStore } from './services/userMiniappSettingsStore'
 import { logger, startRuntimeLogRotationScheduler } from './utils/logger'
@@ -273,6 +274,7 @@ async function main(): Promise<void> {
   startChannelPostPoller(bot)
   startCommentButtonRetryLoop(bot)
   startPostLinkAutoRecovery(bot)
+  startUploadsGc()
   startAutopostScheduler()
   // До HTTP: иначе при EADDRINUSE channelPoller уже в логах, а flowProcessor — нет.
   await flowProcessor.start()
