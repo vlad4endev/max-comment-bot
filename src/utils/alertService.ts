@@ -7,7 +7,7 @@ import { telegramAxios } from './telegramAxios'
 /** Оператор, которому шлём алерты о сбоях переноса постов и комментариев. */
 export const OPERATOR_ALERT_USER_ID = 86517651
 
-const ALERT_COOLDOWN_MS = 10 * 60 * 1000
+const ALERT_COOLDOWN_MS = 10 * 60_000
 const lastAlerts = new Map<string, number>()
 
 let maxBotRef: Bot | null = null
@@ -32,23 +32,78 @@ function formatAlertText(message: string, details?: Record<string, unknown>): st
   return parts.join('\n')
 }
 
+/**
+ * MAX Bot API: 30 вызовов/сек. Пачка алертов при старте (bootstrap, dead-letter)
+ * шла параллельно и ловила 429 «Too many requests» — поэтому доставки
+ * сериализуем одной очередью и держим интервал между DM.
+ */
+const ALERT_SEND_MIN_INTERVAL_MS = 250
+const ALERT_MAX_SEND_RETRIES = 3
+const ALERT_429_RETRY_DELAY_MS = 1_100
+
+/** Получатель, которому невозможно доставить (бот не может писать / неверный id):
+ *  после серии отказов паузим его на час, иначе каждый алерт тонет в WARN-логах. */
+const RECIPIENT_FAILS_BEFORE_PAUSE = 3
+const RECIPIENT_PAUSE_MS = 60 * 60_000
+const recipientFails = new Map<number, number>()
+const recipientPausedUntil = new Map<number, number>()
+
+let alertDeliveryTail: Promise<void> = Promise.resolve()
+let lastMaxSendAt = 0
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+function recordRecipientResult(userId: number, ok: boolean): void {
+  if (ok) {
+    recipientFails.delete(userId)
+    recipientPausedUntil.delete(userId)
+    return
+  }
+  const fails = (recipientFails.get(userId) ?? 0) + 1
+  recipientFails.set(userId, fails)
+  if (fails >= RECIPIENT_FAILS_BEFORE_PAUSE) {
+    recipientPausedUntil.set(userId, Date.now() + RECIPIENT_PAUSE_MS)
+    logger.warn('[alertService] доставить алерты получателю не удаётся — пауза на 1 час', {
+      userId,
+      consecutiveFailures: fails,
+      hint: 'проверьте ADMIN_CHAT_ID: пользователь должен открыть бот в MAX (для MAX DM) или быть доступен боту в Telegram',
+    })
+  }
+}
+
 async function sendViaMax(userId: number, text: string): Promise<boolean> {
   const bot = maxBotRef
   if (!bot) {
     return false
   }
-  try {
-    try {
-      await bot.api.sendMessageToUser(userId, text)
-      return true
-    } catch {
-      await bot.api.sendMessageToChat(userId, text)
-      return true
+  for (let attempt = 1; attempt <= ALERT_MAX_SEND_RETRIES; attempt += 1) {
+    const wait = ALERT_SEND_MIN_INTERVAL_MS - (Date.now() - lastMaxSendAt)
+    if (wait > 0) {
+      await sleep(wait)
     }
-  } catch (err: unknown) {
-    logger.warn('[alertService] MAX deliver failed', { userId, err })
-    return false
+    lastMaxSendAt = Date.now()
+    try {
+      try {
+        await bot.api.sendMessageToUser(userId, text)
+        return true
+      } catch {
+        await bot.api.sendMessageToChat(userId, text)
+        return true
+      }
+    } catch (err: unknown) {
+      const status =
+        typeof err === 'object' && err !== null && 'status' in err
+          ? Number((err as { status?: unknown }).status)
+          : 0
+      if (status === 429 && attempt < ALERT_MAX_SEND_RETRIES) {
+        await sleep(ALERT_429_RETRY_DELAY_MS * attempt)
+        continue
+      }
+      logger.warn('[alertService] MAX deliver failed', { userId, err })
+      return false
+    }
   }
+  return false
 }
 
 async function sendViaTelegram(userId: number, text: string): Promise<boolean> {
@@ -90,20 +145,30 @@ export async function sendAdminAlert(
 
   const text = formatAlertText(message, details)
   const recipients = operatorRecipientIds()
-  let delivered = false
 
-  for (const userId of recipients) {
-    if (await deliverToRecipient(userId, text)) {
-      delivered = true
+  const work = async (): Promise<void> => {
+    let delivered = false
+    for (const userId of recipients) {
+      const pausedUntil = recipientPausedUntil.get(userId) ?? 0
+      if (Date.now() < pausedUntil) {
+        continue
+      }
+      const ok = await deliverToRecipient(userId, text)
+      recordRecipientResult(userId, ok)
+      if (ok) {
+        delivered = true
+      }
+    }
+    if (!delivered) {
+      logger.warn('[alertService] alert not delivered to any recipient', {
+        code,
+        recipients,
+        hasMaxBot: maxBotRef != null,
+        hasTgToken: Boolean(getTelegramToken()),
+      })
     }
   }
 
-  if (!delivered) {
-    logger.warn('[alertService] alert not delivered to any recipient', {
-      code,
-      recipients,
-      hasMaxBot: maxBotRef != null,
-      hasTgToken: Boolean(getTelegramToken()),
-    })
-  }
+  alertDeliveryTail = alertDeliveryTail.then(work, work)
+  await alertDeliveryTail
 }

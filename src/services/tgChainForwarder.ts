@@ -664,8 +664,24 @@ function guessImageUploadMeta(
  */
 async function uploadImageBufferToMax(bot: Bot, buffer: Buffer, url: string): Promise<string> {
   const { filename, contentType } = guessImageUploadMeta(url, buffer)
+  return uploadBufferToMax(bot, 'image', buffer, filename, contentType)
+}
+
+/**
+ * Загружает буфер в MAX напрямую (multipart), минуя SDK: uploadVideo/uploadFile
+ * SDK ждут JSON от upload-эндпоинта, а MAX на большие файлы отвечает XML
+ * (`<retval>1</retval>`) — SyntaxError и вечные ретраи альбомов с видео.
+ * Токен вложения берём из тела ответа, слота или URL (как у картинок).
+ */
+async function uploadBufferToMax(
+  bot: Bot,
+  type: 'image' | 'video' | 'file',
+  buffer: Buffer,
+  filename: string,
+  contentType: string,
+): Promise<string> {
   return maxApi(async () => {
-    const slot = await bot.api.raw.uploads.getUploadUrl({ type: 'image' })
+    const slot = await bot.api.raw.uploads.getUploadUrl({ type })
     const form = new FormData()
     form.append('data', buffer, { filename, contentType })
     const uploaded = await axios.post<unknown>(slot.url, form, {
@@ -679,8 +695,20 @@ async function uploadImageBufferToMax(bot: Bot, buffer: Buffer, url: string): Pr
       (typeof slot.token === 'string' && slot.token.trim() ? slot.token.trim() : null) ??
       tokenFromUploadUrl(slot.url)
     if (token) return token
-    throw new Error(`MAX image upload: no token (${compactUnknown(uploaded.data)})`)
+    throw new Error(`MAX ${type} upload: no token (${compactUnknown(uploaded.data)})`)
   })
+}
+
+function tgVideoUploadMeta(msg: TgMessage): { filename: string; contentType: string } {
+  const filename = msg.video?.file_name?.trim() || 'video.mp4'
+  const contentType = msg.video?.mime_type?.trim() || 'video/mp4'
+  return { filename, contentType }
+}
+
+function tgDocumentUploadMeta(msg: TgMessage): { filename: string; contentType: string } {
+  const filename = msg.document?.file_name?.trim() || 'file.bin'
+  const contentType = msg.document?.mime_type?.trim() || 'application/octet-stream'
+  return { filename, contentType }
 }
 
 function scheduleCommentAttach(
@@ -1092,11 +1120,12 @@ async function forwardOneTgMessageToMax(
     if (url) {
       try {
         const videoBuf = await downloadTgFileBuffer(url)
-        const video = await maxApi(() => bot.api.uploadVideo({ source: videoBuf }))
+        const meta = tgVideoUploadMeta(msg)
+        const videoToken = await uploadBufferToMax(bot, 'video', videoBuf, meta.filename, meta.contentType)
         await throttleMaxChatSend(chatId)
         const sent = await maxApi(() =>
           bot.api.sendMessageToChat(chatId, messageText, {
-            attachments: [video.toJson() as AttachmentRequest],
+            attachments: [{ type: 'video', payload: { token: videoToken } } as AttachmentRequest],
           }),
         )
         return sent.body?.mid ?? null
@@ -1113,11 +1142,12 @@ async function forwardOneTgMessageToMax(
     if (url) {
       try {
         const fileBuf = await downloadTgFileBuffer(url)
-        const file = await maxApi(() => bot.api.uploadFile({ source: fileBuf }))
+        const meta = tgDocumentUploadMeta(msg)
+        const fileToken = await uploadBufferToMax(bot, 'file', fileBuf, meta.filename, meta.contentType)
         await throttleMaxChatSend(chatId)
         const sent = await maxApi(() =>
           bot.api.sendMessageToChat(chatId, messageText, {
-            attachments: [file.toJson() as AttachmentRequest],
+            attachments: [{ type: 'file', payload: { token: fileToken } } as AttachmentRequest],
           }),
         )
         return sent.body?.mid ?? null
@@ -1246,15 +1276,17 @@ async function uploadAlbumExtraAttachment(
         const url = await getTgFileUrl(tgToken, msg.video.file_id)
         if (!url) throw new Error(`no TG video url (${msg.message_id})`)
         const videoBuf = await downloadTgFileBuffer(url)
-        const video = await maxApi(() => bot.api.uploadVideo({ source: videoBuf }))
-        return video.toJson() as AttachmentRequest
+        const meta = tgVideoUploadMeta(msg)
+        const token = await uploadBufferToMax(bot, 'video', videoBuf, meta.filename, meta.contentType)
+        return { type: 'video', payload: { token } } as AttachmentRequest
       }
       if (msg.document?.file_id) {
         const url = await getTgFileUrl(tgToken, msg.document.file_id)
         if (!url) throw new Error(`no TG document url (${msg.message_id})`)
         const fileBuf = await downloadTgFileBuffer(url)
-        const file = await maxApi(() => bot.api.uploadFile({ source: fileBuf }))
-        return file.toJson() as AttachmentRequest
+        const meta = tgDocumentUploadMeta(msg)
+        const token = await uploadBufferToMax(bot, 'file', fileBuf, meta.filename, meta.contentType)
+        return { type: 'file', payload: { token } } as AttachmentRequest
       }
       throw new Error(`album extra media missing on message ${msg.message_id}`)
     } catch (err: unknown) {
@@ -1327,8 +1359,9 @@ async function buildSingleMessageAttachments(
     if (!url) return []
     try {
       const videoBuf = await downloadTgFileBuffer(url)
-      const video = await maxApi(() => bot.api.uploadVideo({ source: videoBuf }))
-      return [video.toJson() as AttachmentRequest]
+      const meta = tgVideoUploadMeta(msg)
+      const token = await uploadBufferToMax(bot, 'video', videoBuf, meta.filename, meta.contentType)
+      return [{ type: 'video', payload: { token } } as AttachmentRequest]
     } catch (err: unknown) {
       logger.warn('[tgChain] edit/single video skipped', { messageId: msg.message_id, err })
       return []
@@ -1339,8 +1372,9 @@ async function buildSingleMessageAttachments(
     if (!url) return []
     try {
       const fileBuf = await downloadTgFileBuffer(url)
-      const file = await maxApi(() => bot.api.uploadFile({ source: fileBuf }))
-      return [file.toJson() as AttachmentRequest]
+      const meta = tgDocumentUploadMeta(msg)
+      const token = await uploadBufferToMax(bot, 'file', fileBuf, meta.filename, meta.contentType)
+      return [{ type: 'file', payload: { token } } as AttachmentRequest]
     } catch (err: unknown) {
       logger.warn('[tgChain] edit/single document skipped', { messageId: msg.message_id, err })
       return []
