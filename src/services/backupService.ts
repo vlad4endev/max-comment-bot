@@ -552,12 +552,47 @@ export async function createBackup(): Promise<BackupRecord> {
   if (creatingLock) {
     throw new BackupBusyError()
   }
-  const job = createBackupInternal()
+  const job = createBackupInternal().then(async (record) => {
+    await pruneOldBackups()
+    return record
+  })
   creatingLock = job
   try {
     return await job
   } finally {
     creatingLock = null
+  }
+}
+
+/** Ротация: каталог data/backups рос бесконечно до заполнения диска. */
+const DEFAULT_BACKUPS_TO_KEEP = 14
+
+export function backupsToKeep(): number {
+  const raw = Number.parseInt((process.env.BACKUPS_TO_KEEP ?? '').trim(), 10)
+  if (!Number.isFinite(raw) || raw < 1) {
+    return DEFAULT_BACKUPS_TO_KEEP
+  }
+  return Math.min(raw, 365)
+}
+
+async function pruneOldBackups(): Promise<void> {
+  try {
+    const keep = backupsToKeep()
+    const items = await listBackups() // отсортированы: новые первыми
+    if (items.length <= keep) {
+      return
+    }
+    let removed = 0
+    for (const item of items.slice(keep)) {
+      if (await deleteBackup(item.id)) {
+        removed += 1
+      }
+    }
+    if (removed > 0) {
+      logger.info('backup: pruned old backups', { removed, kept: keep })
+    }
+  } catch (err: unknown) {
+    logger.warn('backup: prune failed', { err })
   }
 }
 

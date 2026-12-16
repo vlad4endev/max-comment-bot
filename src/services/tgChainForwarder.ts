@@ -2192,10 +2192,12 @@ function startForwarderLoop(): void {
   activeForwarders.set('__global__', globalForwarderHandle)
 }
 
+let watchdogTimer: ReturnType<typeof setInterval> | null = null
+
 function startTgChainWatchdog(): void {
   if (watchdogStarted) return
   watchdogStarted = true
-  setInterval(() => {
+  watchdogTimer = setInterval(() => {
     void (async () => {
       const now = Date.now()
       const staleTokens: string[] = []
@@ -2225,6 +2227,22 @@ function startTgChainWatchdog(): void {
       logger.warn('[tgChain] watchdog error', { err })
     })
   }, 30 * 1000)
+  watchdogTimer?.unref?.()
+}
+
+/** Полная остановка форвардера (graceful shutdown): long-poll, drain-супервизор, watchdog. */
+export function stopTgChainForwarder(): void {
+  if (globalForwarderHandle) {
+    globalForwarderHandle.stop()
+    activeForwarders.delete('__global__')
+    globalForwarderHandle = null
+  }
+  if (watchdogTimer) {
+    clearInterval(watchdogTimer)
+    watchdogTimer = null
+  }
+  watchdogStarted = false
+  loopStarted = false
 }
 
 export function getTgChainForwarderRuntime(): {

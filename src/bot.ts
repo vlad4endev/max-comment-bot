@@ -78,7 +78,15 @@ export interface GracefulShutdownOptions {
 }
 
 function setupGracefulShutdown(bot: Bot, options: GracefulShutdownOptions): void {
+  let shuttingDown = false
   const onSignal = () => {
+    // Повторный сигнал не должен запускать вторую параллельную остановку
+    // (гонка process.exit + двойной disconnect Redis при docker stop).
+    if (shuttingDown) {
+      logger.warn('Остановка уже идёт — игнорирую повторный сигнал')
+      return
+    }
+    shuttingDown = true
     allowMaxPollingRestart = false
     void (async () => {
       logger.info('👋 Получен сигнал выключения...')
@@ -90,6 +98,14 @@ function setupGracefulShutdown(bot: Bot, options: GracefulShutdownOptions): void
       flowProcessor.stop()
       stopRuntimeLogRotationScheduler()
       stateManager.destroy()
+      // Long-poll Telegram и drain-очереди продолжали работать после закрытия HTTP:
+      // при пересоздании контейнера это давало 409 и дубли пересылки.
+      try {
+        const { stopTgChainForwarder } = await import('./services/tgChainForwarder')
+        stopTgChainForwarder()
+      } catch (err: unknown) {
+        logger.warn('Не удалось остановить TG chain forwarder при остановке', { err })
+      }
       if (options.receiveMode === 'polling') {
         bot.stop()
       }
@@ -107,6 +123,20 @@ function setupGracefulShutdown(bot: Bot, options: GracefulShutdownOptions): void
         })
       }
       await disconnectRedis()
+      // Чекпойнт WAL при выходе: без явного close SQLite может остаться
+      // с непрозрачным -wal на жёстком kill.
+      try {
+        const [{ closeDb }, { closePostsDb }, { closeAntispamDb }] = await Promise.all([
+          import('./db/database'),
+          import('./db/postsDatabase'),
+          import('./db/antispamDatabase'),
+        ])
+        closeAntispamDb()
+        closePostsDb()
+        closeDb()
+      } catch (err: unknown) {
+        logger.warn('Не удалось закрыть БД при остановке', { err })
+      }
       logger.info('🛑 Остановка завершена')
       process.exit(0)
     })()

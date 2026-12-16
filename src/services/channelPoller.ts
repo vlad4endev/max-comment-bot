@@ -36,6 +36,9 @@ const channelTimers = new Map<number, ReturnType<typeof setInterval>>()
 const errorCount = new Map<number, number>()
 /** Per-channel in-flight: skip tick if previous poll still running. */
 const channelPollInFlight = new Map<number, boolean>()
+/** Общий потолок одновременных опросов: у каждого канала свой таймер, без
+ *  потолка десятки каналов одновременно долбили MAX API (429, лаг event loop). */
+let activePolls = 0
 let botRef: Bot | null = null
 let perChannelIntervalMs = PER_CHANNEL_CAP_MS
 
@@ -101,6 +104,15 @@ async function pollChannelSafe(bot: Bot, channel: ChannelRecord, botUid: number 
     return
   }
   channelPollInFlight.set(channel.chat_id, true)
+  if (activePolls >= POLL_CONCURRENCY * 2) {
+    channelPollInFlight.delete(channel.chat_id)
+    logger.debug('channelPoller: skip tick — global poll concurrency reached', {
+      chatId: channel.chat_id,
+      activePolls,
+    })
+    return
+  }
+  activePolls += 1
   try {
     await pollChannel(bot, channel, botUid)
     errorCount.delete(channel.chat_id)
@@ -164,6 +176,7 @@ async function pollChannelSafe(bot: Bot, channel: ChannelRecord, botUid: number 
       })
     }
   } finally {
+    activePolls -= 1
     channelPollInFlight.delete(channel.chat_id)
   }
 }

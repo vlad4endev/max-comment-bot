@@ -19,6 +19,12 @@ export function getDb(): Database.Database {
     return db
   }
   fs.mkdirSync(DATA_DIR, { recursive: true })
+  // Пустой файл (0 байт) ломает SQLite — пересоздаём схему (как в postsDatabase).
+  // Ровно 0 байт: данных в таком файле нет, потерь нет.
+  if (fs.existsSync(DB_PATH) && fs.statSync(DB_PATH).size === 0) {
+    fs.unlinkSync(DB_PATH)
+    getLogger().warn('database: removed empty bot.db, reinitializing schema')
+  }
   const instance = new Database(DB_PATH)
   instance.pragma('journal_mode = WAL')
   instance.pragma('synchronous = NORMAL')
@@ -576,6 +582,23 @@ function migrateCommentSyncSchema(database: Database.Database): void {
   database.prepare(
     `CREATE INDEX IF NOT EXISTS idx_post_comment_mapping_thread
      ON post_comment_mapping (chain_id, tg_thread_msg_id)`,
+  ).run()
+  // Горячий путь синхронизации: findMappingByMaxMid и все NOT EXISTS-проверки
+  // ищут маппинг по max_mid — без индекса это full scan на каждом комментарии.
+  database.prepare(
+    `CREATE INDEX IF NOT EXISTS idx_post_comment_mapping_max_mid
+     ON post_comment_mapping (max_mid)`,
+  ).run()
+  // chainForwardQueueContainsMessage фильтрует очередь по chain_id на каждый
+  // входящий комментарий — при забитой очереди (инцидент: 71 джоб) это тормозило цикл.
+  database.prepare(
+    `CREATE INDEX IF NOT EXISTS idx_tg_chain_forward_queue_chain
+     ON tg_chain_forward_queue (chain_id)`,
+  ).run()
+  // backfillPostCommentMappingForMaxMid ищет последнюю пересылку по max_message_mid.
+  database.prepare(
+    `CREATE INDEX IF NOT EXISTS idx_tg_chain_forwarded_max_mid
+     ON tg_chain_forwarded (max_message_mid)`,
   ).run()
 
   backfillPostCommentMappingsFromForwarded(database)

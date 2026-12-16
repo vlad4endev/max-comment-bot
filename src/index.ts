@@ -60,7 +60,7 @@ import {
   repairMiniappChainsForwardComments,
   repairTgChainForwardPostsSince,
 } from './services/tgChainChannelRef'
-import { setTgChainForwarderBot, startTgChainForwarder } from './services/tgChainForwarder'
+import { setTgChainForwarderBot, startTgChainForwarder, stopTgChainForwarder } from './services/tgChainForwarder'
 import { startTelegramAntispamBotPoller } from './services/telegramAntispamBotService'
 import { startTgPostDeletionWatcher } from './services/tgPostDeletionWatcher'
 import { setVkChainForwarderBot, startVkChainForwarder, stopVkChainForwarder } from './services/vkChainForwarder'
@@ -338,6 +338,8 @@ async function main(): Promise<void> {
 
   startChannelImportWorker()
   startTgChainForwarder()
+  process.once('SIGINT', () => stopTgChainForwarder())
+  process.once('SIGTERM', () => stopTgChainForwarder())
   const stopAntispamBot = startTelegramAntispamBotPoller()
   process.once('SIGINT', () => stopAntispamBot())
   process.once('SIGTERM', () => stopAntispamBot())
