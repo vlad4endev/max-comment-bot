@@ -3083,8 +3083,186 @@
       });
   }
 
+  var chainErrorsOutcomeLabel = { fail: 'сбой', retry: 'повтор', partial: 'частично', skip: 'пропуск' };
+
+  function chainErrorsPanelHtml(data) {
+    var html = '<div class="chain-errors-panel__head">';
+    html +=
+      '<span>Ошибок сегодня: <strong>' + esc(fmtNum(data.errors_today)) + '</strong>' +
+      ' · Перенесено: <strong>' + esc(fmtNum(data.forwarded_today)) + '</strong></span>';
+    html +=
+      '<button type="button" class="btn btn-ghost btn-sm" data-chain-errors-refresh="' +
+      esc(data.chain_id) + '" title="Обновить"><i data-lucide="refresh-cw"></i></button>';
+    html += '</div>';
+
+    var postQueue = (data.queue && data.queue.posts) || [];
+    var commentQueue = (data.queue && data.queue.comments) || [];
+    var deadLetters = data.dead_letters || [];
+    var events = data.events || [];
+
+    if (postQueue.length === 0 && commentQueue.length === 0 && deadLetters.length === 0 && events.length === 0) {
+      html += '<div class="chain-errors-panel__empty">Ошибок нет — перенос работает чисто.</div>';
+      return html;
+    }
+
+    if (deadLetters.length > 0) {
+      html += '<div class="chain-errors-panel__section"><div class="chain-errors-panel__title">Dead-letter (' + deadLetters.length + ') — можно повторить</div>';
+      deadLetters.forEach(function (dl) {
+        var dirLabel = dl.direction === 'tg_to_max' ? 'TG→MAX' : 'MAX→TG';
+        var kindLabel = dl.kind === 'dead' ? 'потерян' : 'пропущен';
+        html += '<div class="chain-errors-panel__row is-dead">';
+        html += '<div class="chain-errors-panel__row-main">';
+        html += '<span class="chain-errors-panel__badge">' + esc(dirLabel) + ' · ' + esc(kindLabel) + '</span>';
+        if (dl.attempts) html += '<span class="chain-errors-panel__muted">попыток: ' + esc(fmtNum(dl.attempts)) + '</span>';
+        html += '<span class="chain-errors-panel__muted">' + esc(formatRelativeTime(dl.created_at)) + '</span>';
+        html += '</div>';
+        html += '<div class="chain-errors-panel__text">' + esc(dl.reason || dl.last_error || '—') + '</div>';
+        if (dl.last_error && dl.reason && dl.last_error !== dl.reason) {
+          html += '<div class="chain-errors-panel__muted">' + esc(dl.last_error) + '</div>';
+        }
+        html += '<div class="chain-errors-panel__actions">';
+        html +=
+          '<button type="button" class="btn btn-ghost btn-sm" data-dl-retry="' + esc(String(dl.id)) +
+          '" data-dl-chain="' + esc(data.chain_id) + '"><i data-lucide="rotate-ccw"></i> Повторить</button>';
+        html +=
+          '<button type="button" class="btn btn-ghost btn-sm" data-dl-resolve="' + esc(String(dl.id)) +
+          '" data-dl-chain="' + esc(data.chain_id) + '"><i data-lucide="check"></i> Закрыть</button>';
+        html += '</div></div>';
+      });
+      html += '</div>';
+    }
+
+    if (postQueue.length > 0) {
+      html += '<div class="chain-errors-panel__section"><div class="chain-errors-panel__title">В очереди на повтор — посты (' + postQueue.length + ')</div>';
+      postQueue.forEach(function (j) {
+        html += '<div class="chain-errors-panel__row">';
+        html += '<div class="chain-errors-panel__row-main">';
+        html += '<span class="chain-errors-panel__muted">TG ' + esc((j.message_ids || []).join(', ')) + '</span>';
+        html += '<span class="chain-errors-panel__muted">попытка ' + esc(fmtNum(j.attempts)) + '</span>';
+        html += '<span class="chain-errors-panel__muted">повтор: ' + esc(formatRelativeTime(new Date(j.next_retry_at).toISOString())) + '</span>';
+        html += '</div>';
+        if (j.last_error) html += '<div class="chain-errors-panel__text">' + esc(j.last_error) + '</div>';
+        html += '</div>';
+      });
+      html += '</div>';
+    }
+
+    if (commentQueue.length > 0) {
+      html += '<div class="chain-errors-panel__section"><div class="chain-errors-panel__title">В очереди — комментарии (' + commentQueue.length + ')</div>';
+      commentQueue.forEach(function (j) {
+        html += '<div class="chain-errors-panel__row">';
+        html += '<div class="chain-errors-panel__row-main">';
+        html += '<span class="chain-errors-panel__muted">TG ' + esc(j.message_id != null ? String(j.message_id) : '—') + '</span>';
+        html += '<span class="chain-errors-panel__muted">попытка ' + esc(fmtNum(j.attempts)) + '</span>';
+        html += '</div>';
+        if (j.last_error) html += '<div class="chain-errors-panel__text">' + esc(j.last_error) + '</div>';
+        html += '</div>';
+      });
+      html += '</div>';
+    }
+
+    if (events.length > 0) {
+      html += '<div class="chain-errors-panel__section"><div class="chain-errors-panel__title">Последние события (' + events.length + ')</div>';
+      events.forEach(function (e) {
+        html += '<div class="chain-errors-panel__row">';
+        html += '<div class="chain-errors-panel__row-main">';
+        html += '<span class="chain-errors-panel__badge">' + esc(chainErrorsOutcomeLabel[e.outcome] || e.outcome) + '</span>';
+        html += '<span class="chain-errors-panel__muted">' + esc(formatRelativeTime(e.ts)) + '</span>';
+        html += '</div>';
+        html += '<div class="chain-errors-panel__text">' + esc(e.message || '—') + '</div>';
+        if (e.error && e.message && e.message.indexOf(e.error) === -1) {
+          html += '<div class="chain-errors-panel__muted">' + esc(e.error) + '</div>';
+        }
+        html += '</div>';
+      });
+      html += '</div>';
+    }
+
+    return html;
+  }
+
+  function bindChainErrorsPanelActions(panel, chainId, card) {
+    qsa('[data-chain-errors-refresh]', panel).forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        loadChainErrorsPanel(card, chainId);
+      });
+    });
+    qsa('[data-dl-retry]', panel).forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        btn.disabled = true;
+        postJson('/comment-sync/dead-letters/' + encodeURIComponent(btn.getAttribute('data-dl-retry')) + '/retry')
+          .then(function (j) {
+            if (j && j.requeued) {
+              showToast('Возвращено в очередь — перенос продолжится', 'success');
+            } else {
+              showToast('Уже в очереди или повтор невозможен', 'info');
+            }
+            loadChainErrorsPanel(card, chainId);
+          })
+          .catch(function (err) {
+            btn.disabled = false;
+            showToast(err.message || 'Не удалось повторить', 'error');
+          });
+      });
+    });
+    qsa('[data-dl-resolve]', panel).forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        btn.disabled = true;
+        postJson('/comment-sync/dead-letters/' + encodeURIComponent(btn.getAttribute('data-dl-resolve')) + '/resolve')
+          .then(function () {
+            showToast('Запись закрыта', 'success');
+            loadChainErrorsPanel(card, chainId);
+          })
+          .catch(function (err) {
+            btn.disabled = false;
+            showToast(err.message || 'Не удалось закрыть', 'error');
+          });
+      });
+    });
+  }
+
+  function loadChainErrorsPanel(card, chainId) {
+    var panel = qs('[data-chain-errors-panel="' + chainId + '"]', card);
+    if (!panel) return Promise.resolve();
+    panel.innerHTML = '<div class="chain-errors-panel__empty">Загрузка…</div>';
+    return getJson('/logs/chains/' + encodeURIComponent(chainId) + '/details')
+      .then(function (data) {
+        panel.innerHTML = chainErrorsPanelHtml(data);
+        bindChainErrorsPanelActions(panel, chainId, card);
+        refreshIcons(panel);
+      })
+      .catch(function (err) {
+        panel.innerHTML = '<div class="chain-errors-panel__empty">Не удалось загрузить: ' + esc(err.message || 'ошибка') + '</div>';
+      });
+  }
+
+  function toggleChainErrorsPanel(card, chainId) {
+    var panel = qs('[data-chain-errors-panel="' + chainId + '"]', card);
+    if (!panel) return;
+    if (panel.hidden) {
+      panel.hidden = false;
+      loadChainErrorsPanel(card, chainId);
+    } else {
+      panel.hidden = true;
+    }
+  }
+
   function bindTgChainCard(card, chain) {
     var chainId = chain.id;
+    var errorsToggle = qs('[data-chain-errors]', card);
+    if (errorsToggle) {
+      errorsToggle.addEventListener('click', function (e) {
+        e.stopPropagation();
+        toggleChainErrorsPanel(card, chainId);
+      });
+    }
+    var logToggle = qs('[data-chain-log]', card);
+    if (logToggle) {
+      logToggle.addEventListener('click', function (e) {
+        e.stopPropagation();
+        toggleChainErrorsPanel(card, chainId);
+      });
+    }
     var activeSw = qs('[data-chain-field="active"]', card);
     if (activeSw) {
       activeSw.addEventListener('click', function (e) {
@@ -3183,11 +3361,14 @@
     if (c.add_signature) html += '<span><i data-lucide="pen-line"></i> Подпись TG</span>';
     if (c.errors_today) {
       html +=
-        '<span class="is-error"><i data-lucide="alert-triangle"></i> Ошибок: ' +
+        '<button type="button" class="is-error chain-errors-toggle" data-chain-errors="' +
+        esc(c.id) +
+        '" title="Показать детали ошибок"><i data-lucide="alert-triangle"></i> Ошибок: ' +
         esc(fmtNum(c.errors_today)) +
-        '</span>';
+        '</button>';
     }
     html += '</div>';
+    html += '<div class="chain-errors-panel" data-chain-errors-panel="' + esc(c.id) + '" hidden></div>';
     html += renderTgChainCommentSettingsHtml(c, tgChats || []);
     html += '<footer class="chain-card__footer">';
     html += '<div class="chain-card__toggles">';
@@ -3205,6 +3386,10 @@
       '" data-chain-field="add_signature" role="switch" tabindex="0"></span></label>';
     html += '</div>';
     html += '<div class="chain-card__actions-end">';
+    html +=
+      '<button type="button" class="btn btn-ghost btn-sm" data-chain-log="' +
+      esc(c.id) +
+      '" title="Журнал ошибок и очередь этой цепочки"><i data-lucide="scroll-text"></i></button>';
     html +=
       '<button type="button" class="btn btn-danger btn-sm" data-del-chain="' +
       esc(c.id) +

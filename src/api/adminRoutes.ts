@@ -75,6 +75,11 @@ import {
   type TgChainRecord,
 } from './adminPanelState'
 import { createAutopostRouter } from './autopostRoutes'
+import { listChainTransferEvents } from '../services/chainTransferLog'
+import {
+  listCommentInboundJobViews,
+  listForwardQueueJobViews,
+} from '../services/tgChainForwardQueue'
 import { createTelegramProxyRouter } from './telegramProxyRoutes'
 import { buildDashboardAnalytics, parseDashboardPeriodDays } from '../services/analyticsService'
 import { integrationsStore } from '../services/integrationsStore'
@@ -1246,6 +1251,40 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
       res.json(getChainTransferHealthSnapshot())
     } catch (err: unknown) {
       logger.error('admin /logs/chains failed', err)
+      res.status(500).json({ error: 'internal error' })
+    }
+  })
+
+  /** Детали ошибок конкретной цепочки для раскрывающейся панели на карточке:
+   *  последние проблемные события, очередь ретраев и dead-letter с кнопками повтора. */
+  secured.get('/logs/chains/:chainId/details', async (req, res) => {
+    try {
+      const chainId = String(req.params.chainId ?? '').trim()
+      if (!chainId) {
+        res.status(400).json({ error: 'chain_id required' })
+        return
+      }
+      const chains = await listTgChains()
+      const chain = chains.find((c) => c.id === chainId) ?? null
+      const problemOutcomes = new Set(['fail', 'retry', 'partial', 'skip'])
+      const events = listChainTransferEvents(400)
+        .filter((e) => e.chainId === chainId && problemOutcomes.has(e.outcome))
+        .slice(-40)
+        .reverse()
+      const postQueue = listForwardQueueJobViews(300).filter((j) => j.chain_id === chainId)
+      const commentQueue = listCommentInboundJobViews(300).filter((j) => j.chain_id === chainId)
+      const deadLetters = listDeadLetters({ chainId, includeResolved: false, limit: 50 })
+      res.json({
+        chain_id: chainId,
+        title: chain?.max_title ?? null,
+        errors_today: chain?.errors_today ?? 0,
+        forwarded_today: chain?.forwarded_today ?? 0,
+        events,
+        queue: { posts: postQueue, comments: commentQueue },
+        dead_letters: deadLetters,
+      })
+    } catch (err: unknown) {
+      logger.error('admin /logs/chains/details failed', err)
       res.status(500).json({ error: 'internal error' })
     }
   })

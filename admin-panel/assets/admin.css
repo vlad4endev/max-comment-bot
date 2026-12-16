@@ -4138,6 +4138,112 @@ tbody tr:hover td {
   font-weight: 600;
 }
 
+/* Раскрывающаяся панель ошибок цепочки */
+.chain-errors-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.chain-errors-panel {
+  margin: 0 0.85rem 0.55rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-surface) 70%, transparent);
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+.chain-errors-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.65rem;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+  position: sticky;
+  top: 0;
+  background: var(--bg-surface, #fff);
+}
+
+.chain-errors-panel__empty {
+  padding: 0.55rem 0.65rem;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.chain-errors-panel__section {
+  padding: 0.4rem 0.65rem;
+}
+
+.chain-errors-panel__section + .chain-errors-panel__section {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.chain-errors-panel__title {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 0.3rem;
+}
+
+.chain-errors-panel__row {
+  padding: 0.3rem 0;
+  font-size: 0.72rem;
+}
+
+.chain-errors-panel__row.is-dead {
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 0.4rem 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.chain-errors-panel__row-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  margin-bottom: 0.15rem;
+}
+
+.chain-errors-panel__badge {
+  display: inline-block;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--danger, #e11) 12%, transparent);
+  color: var(--danger, #e11);
+  font-weight: 600;
+  font-size: 0.65rem;
+}
+
+.chain-errors-panel__muted {
+  color: var(--text-secondary);
+  font-size: 0.68rem;
+}
+
+.chain-errors-panel__text {
+  word-break: break-word;
+  line-height: 1.35;
+}
+
+.chain-errors-panel__actions {
+  display: flex;
+  gap: 0.35rem;
+  margin-top: 0.3rem;
+}
+
 .chain-card__footer {
   display: flex;
   flex-wrap: wrap;
