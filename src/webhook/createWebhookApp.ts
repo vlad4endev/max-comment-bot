@@ -21,6 +21,7 @@ import { logger } from '../utils/logger'
 import { enqueueUpdate } from '../utils/updateQueue'
 import { dispatchBotUpdate } from './dispatchUpdate'
 import { getTelegramHealthSnapshot, probeTelegramBotApi, describeTelegramTokenSources } from '../services/telegramHealthService'
+import { getUserVisibleReady } from '../services/userVisibleHealth'
 import { describeActiveProxyRuntime } from '../utils/telegramProxyRuntime'
 
 const MAX_SECRET_HEADER = 'x-max-bot-api-secret'
@@ -172,6 +173,25 @@ export function createHttpApp(options: HttpAppOptions): express.Express {
       eventLoopLagMs: currentEventLoopLagMs(),
       timestamp: new Date().toISOString(),
     })
+  })
+
+  // Не для Docker: 503 здесь значит «людям может быть плохо», процесс при этом жив.
+  app.get('/health/ready', (_req, res) => {
+    try {
+      const snap = getUserVisibleReady()
+      res.status(snap.ok ? 200 : 503).json({
+        ok: snap.ok,
+        reasons: snap.reasons,
+        checked_at: snap.checked_at,
+      })
+    } catch (err: unknown) {
+      logger.error('/health/ready failed', err)
+      res.status(503).json({
+        ok: false,
+        reasons: ['Не удалось проверить готовность'],
+        checked_at: new Date().toISOString(),
+      })
+    }
   })
 
   app.get('/health/telegram', async (req, res) => {

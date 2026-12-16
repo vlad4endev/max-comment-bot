@@ -9,6 +9,7 @@ export const OPERATOR_ALERT_USER_ID = 86517651
 
 const ALERT_COOLDOWN_MS = 10 * 60_000
 const lastAlerts = new Map<string, number>()
+const suppressedAlerts = new Map<string, { count: number; lastMessage: string }>()
 
 let maxBotRef: Bot | null = null
 
@@ -30,6 +31,15 @@ function formatAlertText(message: string, details?: Record<string, unknown>): st
     parts.push(JSON.stringify(details, null, 2).slice(0, 500))
   }
   return parts.join('\n')
+}
+
+/** Текст про алерты, которые кулдаун не отправил. Пустая строка, если таких не было. */
+export function describeSuppressedAlerts(count: number, lastMessage: string): string {
+  if (!Number.isFinite(count) || count <= 0) {
+    return ''
+  }
+  const last = lastMessage.replace(/\s+/g, ' ').trim().slice(0, 180)
+  return `\n\nС прошлого оповещения ещё ${count}. Последнее: ${last}`
 }
 
 /**
@@ -139,11 +149,20 @@ export async function sendAdminAlert(
   const now = Date.now()
   const lastSent = lastAlerts.get(code) ?? 0
   if (now - lastSent < ALERT_COOLDOWN_MS) {
+    const prev = suppressedAlerts.get(code) ?? { count: 0, lastMessage: message }
+    prev.count += 1
+    prev.lastMessage = message
+    suppressedAlerts.set(code, prev)
     return
   }
   lastAlerts.set(code, now)
+  const suppressed = suppressedAlerts.get(code)
+  suppressedAlerts.delete(code)
 
-  const text = formatAlertText(message, details)
+  const text = (
+    formatAlertText(message, details) +
+    (suppressed ? describeSuppressedAlerts(suppressed.count, suppressed.lastMessage) : '')
+  ).slice(0, 3500)
   const recipients = operatorRecipientIds()
 
   const work = async (): Promise<void> => {

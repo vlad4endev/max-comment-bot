@@ -135,9 +135,39 @@ const CYAN = '\x1b[36m'
 const isDevelopment = process.env.NODE_ENV === 'development'
 
 const BOT_TOKEN_IN_URL_RE = /\/bot\d+:[A-Za-z0-9_-]+\//g
+const BOT_TOKEN_RE = /bot\d+:[A-Za-z0-9_-]{10,}/g
+const BEARER_RE = /Bearer\s+[A-Za-z0-9._\-]+/gi
+const SECRET_ASSIGN_RE =
+  /((?:api[_-]?key|access[_-]?token|bot[_-]?token|password|secret|init[_-]?data)\s*["']?\s*[:=]\s*["']?)([^"',\s}]+)/gi
 
-function redactSecrets(value: string): string {
-  return value.replace(BOT_TOKEN_IN_URL_RE, '/bot***/')
+export function redactSecrets(value: string): string {
+  return value
+    .replace(BOT_TOKEN_IN_URL_RE, '/bot***/')
+    .replace(BOT_TOKEN_RE, 'bot***')
+    .replace(BEARER_RE, 'Bearer ***')
+    .replace(SECRET_ASSIGN_RE, '$1***')
+}
+
+function axiosDataPreview(data: unknown): string | null {
+  let text = ''
+  try {
+    if (typeof data === 'string') {
+      text = data
+    } else if (data == null) {
+      return null
+    } else if (typeof data === 'object') {
+      text = JSON.stringify(data)
+    } else {
+      text = String(data)
+    }
+  } catch {
+    return null
+  }
+  text = redactSecrets(text).replace(/\s+/g, ' ').trim()
+  if (!text) {
+    return null
+  }
+  return text.slice(0, 500)
 }
 
 function sanitizeLogExtra(extra: unknown): unknown {
@@ -155,16 +185,18 @@ function sanitizeLogExtra(extra: unknown): unknown {
     name?: unknown
     message?: unknown
     code?: unknown
-    response?: { status?: unknown }
+    response?: { status?: unknown; data?: unknown }
     err?: unknown
     cause?: { code?: unknown; name?: unknown }
   }
   if (record.isAxiosError === true || record.name === 'AxiosError' || record.name === 'AggregateError') {
+    const responseData = axiosDataPreview(record.response?.data)
     return {
       name: record.name,
       message: typeof record.message === 'string' ? redactSecrets(record.message) : record.message,
       code: record.code ?? record.cause?.code ?? null,
       status: record.response?.status ?? null,
+      ...(responseData ? { responseData } : {}),
     }
   }
   if (record.err != null) {

@@ -73,6 +73,7 @@ import {
   startTelegramHealthMonitor,
   stopTelegramHealthMonitor,
 } from './services/telegramHealthService'
+import { startUserVisibleHealthMonitor, stopUserVisibleHealthMonitor } from './services/userVisibleHealth'
 import { initRedis } from './cache/redisClient'
 import { createHttpApp, createWebhookApp } from './webhook/createWebhookApp'
 import { logMiniAppUrlDiagnostics } from './utils/telegramMiniAppUrl'
@@ -264,10 +265,12 @@ async function main(): Promise<void> {
   process.once('SIGINT', () => {
     stopTelegramHealthMonitor()
     stopTelegramProxyWatchdog()
+    stopUserVisibleHealthMonitor()
   })
   process.once('SIGTERM', () => {
     stopTelegramHealthMonitor()
     stopTelegramProxyWatchdog()
+    stopUserVisibleHealthMonitor()
   })
   startRuntimeLogRotationScheduler()
   setChannelRegistryChangeHandler(() => notifyChannelRegistryChanged())
@@ -340,6 +343,7 @@ async function main(): Promise<void> {
 
   startChannelImportWorker()
   startTgChainForwarder()
+  startUserVisibleHealthMonitor()
   process.once('SIGINT', () => stopTgChainForwarder())
   process.once('SIGTERM', () => stopTgChainForwarder())
   const stopAntispamBot = startTelegramAntispamBotPoller()

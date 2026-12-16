@@ -8319,6 +8319,91 @@
     });
   }
 
+  function incidentSourceLabel(source) {
+    if (source === 'miniapp') return 'Миниприложение';
+    if (source === 'api') return 'API';
+    if (source === 'bot') return 'Бот';
+    return source || 'Сбой';
+  }
+
+  function renderUserIncidentsHtml(data) {
+    var ready = (data && data.ready) || { ok: true, reasons: [] };
+    var incidents = (data && data.incidents) || [];
+    var openCount = data && typeof data.open_count === 'number' ? data.open_count : incidents.length;
+    var html = '<div class="chain-log-head">';
+    html +=
+      '<div class="chain-log-health"><span class="chain-log-health-dot" style="background:' +
+      (ready.ok ? 'var(--success,#1a9f4a)' : 'var(--danger,#c0392b)') +
+      '"></span><strong>' +
+      (ready.ok ? 'Для пользователей всё отвечает' : 'Пользователи могут видеть сбой') +
+      '</strong></div>';
+    html += '<span class="muted text-sm">открытых: ' + esc(String(openCount)) + '</span></div>';
+    if (!ready.ok && ready.reasons && ready.reasons.length) {
+      html += '<p class="text-sm" style="margin:8px 0 0;color:var(--danger)">';
+      ready.reasons.forEach(function (reason, idx) {
+        if (idx) html += '<br>';
+        html += esc(String(reason));
+      });
+      html += '</p>';
+    }
+    if (!incidents.length) {
+      html +=
+        '<p class="muted text-sm" style="margin:8px 0 0">Сбоев, которые видели пользователи, сейчас нет.</p>';
+      return html;
+    }
+    incidents.forEach(function (row) {
+      html += '<div class="incident-row">';
+      html +=
+        '<div class="chain-log-head"><strong>' +
+        esc(incidentSourceLabel(row.source)) +
+        '</strong><span class="muted text-sm">' +
+        esc(formatLogTimestamp(row.last_seen_at)) +
+        ' · ' +
+        esc(String(row.hit_count || 1)) +
+        '×</span></div>';
+      html +=
+        '<p style="margin:4px 0 0">' +
+        esc(row.user_message || 'Пользователь видит общую фразу об ошибке') +
+        '</p>';
+      var meta = [];
+      if (row.platform) meta.push(row.platform === 'telegram' ? 'Telegram' : 'MAX');
+      if (row.route) meta.push(row.route);
+      if (row.chat_id) meta.push('чат ' + row.chat_id);
+      if (row.post_id) meta.push('пост ' + row.post_id);
+      if (meta.length) {
+        html += '<p class="muted text-sm" style="margin:4px 0 0">' + esc(meta.join(' · ')) + '</p>';
+      }
+      if (row.raw_error) {
+        html += '<p class="incident-raw">' + esc(row.raw_error) + '</p>';
+      }
+      html +=
+        '<button type="button" class="btn btn-ghost btn-sm" data-incident-ack="' +
+        esc(String(row.id)) +
+        '" style="margin-top:6px">Видел</button>';
+      html += '</div>';
+    });
+    var extra = openCount - incidents.length;
+    if (extra > 0) {
+      html += '<p class="muted text-sm" style="margin:8px 0 0">И ещё ' + esc(String(extra)) + '.</p>';
+    }
+    return html;
+  }
+
+  function loadUserIncidents(main) {
+    var panel = qs('#user_incidents_panel', main);
+    if (!panel) return;
+    getJson('/logs/incidents')
+      .then(function (data) {
+        if (currentRoute !== 'logs') return;
+        panel.innerHTML = renderUserIncidentsHtml(data);
+      })
+      .catch(function () {
+        if (currentRoute !== 'logs') return;
+        panel.innerHTML =
+          '<p class="muted text-sm" style="margin:0">Не удалось загрузить сбои пользователей.</p>';
+      });
+  }
+
   function loadChainTransferPanel(main) {
     var panel = qs('#chain_transfer_panel', main);
     if (!panel) return;
@@ -8342,6 +8427,7 @@
     clearLogsTimer();
     main.innerHTML =
       '<p class="text-sm muted">Журнал работы бота: события, предупреждения и ошибки. Новые записи сверху.</p>' +
+      '<div id="user_incidents_panel" class="incident-panel"><p class="muted text-sm" style="margin:0">Загрузка сбоев пользователей…</p></div>' +
       '<div id="chain_transfer_panel" class="chain-log-panel"><p class="muted text-sm" style="margin:0">Загрузка статуса переноса…</p></div>' +
       '<div id="db_stats_bar" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;padding:10px 12px;background:var(--surface-2,#f4f5f7);border-radius:8px;font-size:13px;align-items:center">' +
       '<span style="font-weight:600;color:var(--text-2,#555)">БД:</span>' +
@@ -8466,6 +8552,7 @@
         if (currentRoute === 'logs') {
           run(true);
           loadChainTransferPanel(main);
+          loadUserIncidents(main);
         }
       }, 5000);
     }
@@ -8519,9 +8606,31 @@
     if (dbsRefreshBtn) dbsRefreshBtn.addEventListener('click', function () {
       loadDbStats();
       loadChainTransferPanel(main);
+      loadUserIncidents(main);
     });
+    var incidentPanel = qs('#user_incidents_panel', main);
+    if (incidentPanel) {
+      incidentPanel.addEventListener('click', function (ev) {
+        var target = ev.target;
+        var el = target && target.nodeType === 1 ? target : target && target.parentElement;
+        if (!el || !el.closest) return;
+        var btn = el.closest('[data-incident-ack]');
+        if (!btn) return;
+        var id = btn.getAttribute('data-incident-ack');
+        if (!id) return;
+        btn.disabled = true;
+        postJson('/logs/incidents/' + encodeURIComponent(id) + '/ack', {})
+          .then(function () {
+            loadUserIncidents(main);
+          })
+          .catch(function () {
+            btn.disabled = false;
+          });
+      });
+    }
     loadDbStats();
     loadChainTransferPanel(main);
+    loadUserIncidents(main);
 
     qsa('.log-quick-filter', main).forEach(function (btn) {
       btn.addEventListener('click', function () {
