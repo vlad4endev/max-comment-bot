@@ -785,6 +785,12 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     max: 60,
     message: 'Слишком много комментариев подряд. Попробуйте через минуту.',
   })
+  const replyPostLimiter = createRateLimiter({
+    name: 'reply-post',
+    windowMs: 60_000,
+    max: 30,
+    message: 'Слишком много ответов подряд. Попробуйте через минуту.',
+  })
   const registerSubscriberLimiter = createRateLimiter({
     name: 'register-subscriber',
     windowMs: 60_000,
@@ -1531,6 +1537,11 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       res.status(400).json({ error: 'missing user_id or join_channel_id' })
       return
     }
+    // Привязка канала к пользователю — мутация: гейтим актора как остальные
+    // мутирующие маршруты (раньше можно было звать от имени любого user_id).
+    if (gateMiniappActor(req, res, { route: 'POST /channel-invite', claimedUserId: userId }) === null) {
+      return
+    }
     if (isTelegramMiniappPlatform(req)) {
       try {
         const result = await registerTelegramChannelNotifyLink(userId, joinChannelIdRaw)
@@ -2211,6 +2222,17 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       res.status(401).json({ error: 'miniapp identity required' })
       return
     }
+    // Раньше здесь не было gateMiniappActor: в режиме enforce загрузки
+    // принимались по одному лишь подделываемому заголовку X-Miniapp-User-Id.
+    const claimedUploadUserId = parsePositiveInt(
+      parseHeaderString(req.headers['x-miniapp-user-id']),
+    )
+    if (
+      claimedUploadUserId != null &&
+      gateMiniappActor(req, res, { route: 'POST /upload-photos', claimedUserId: claimedUploadUserId }) === null
+    ) {
+      return
+    }
     miniappPhotoUpload.array('photos', MAX_UPLOAD_FILES)(req, res, (err: unknown) => {
       if (err instanceof Error) {
         res.status(400).json({ error: err.message || 'Ошибка загрузки фото' })
@@ -2373,7 +2395,7 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     })
   })
 
-  router.post('/reply', async (req, res) => {
+  router.post('/reply', replyPostLimiter, async (req, res) => {
     const body = req.body
     if (!isRecord(body)) {
       res.status(400).json({ error: 'invalid body' })

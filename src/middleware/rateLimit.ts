@@ -48,9 +48,15 @@ export function createRateLimiter(options: RateLimitOptions): express.RequestHan
     let bucket = buckets.get(key)
     if (!bucket || bucket.resetAt <= now) {
       if (!bucket && buckets.size >= MAX_TRACKED_KEYS) {
-        // Защита памяти при флуде с множества адресов: пропускаем, а не роняем сервис.
-        next()
-        return
+        // Флуд с множества уникальных ключей: вытесняем самые старые корзины.
+        // Раньше здесь был безлимитный next() — лимит обходился простым
+        // набором уникальных IP/ключей (например, брутфорс /panel-login).
+        for (const oldestKey of buckets.keys()) {
+          if (buckets.size < MAX_TRACKED_KEYS - 500) {
+            break
+          }
+          buckets.delete(oldestKey)
+        }
       }
       bucket = { count: 0, resetAt: now + options.windowMs }
       buckets.set(key, bucket)
