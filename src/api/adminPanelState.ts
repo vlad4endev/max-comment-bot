@@ -166,6 +166,8 @@ interface StateFile {
   tg_chains: TgChainRecord[]
   vk_chains: VkChainRecord[]
   autoposts: AutopostRecord[]
+  /** Дата (YYYY-MM-DD) последнего сброса суточных счётчиков цепочек. */
+  counters_date?: string
 }
 
 const DEFAULT_RULES: AntispamRules = {
@@ -316,6 +318,42 @@ async function persist(): Promise<void> {
   }
   await mkdir(dirname(STATE_PATH), { recursive: true })
   await atomicWriteFile(STATE_PATH, JSON.stringify(cache, null, 2), 0o600)
+}
+
+/**
+ * Суточные счётчики цепочек (`forwarded_today`/`errors_today`) раньше никогда
+ * не сбрасывались — админка показывала накопленные за всё время суммы под
+ * табличкой «Сегодня». Сбрасываем при смене календарной даты (с записью даты
+ * в state, чтобы рестарт в тот же день не обнулял счётчики повторно).
+ */
+export async function rolloverDailyChainCounters(): Promise<void> {
+  const state = await loadState()
+  const today = new Date().toISOString().slice(0, 10)
+  if (state.counters_date === today) {
+    return
+  }
+  state.counters_date = today
+  let touched = 0
+  for (const chain of state.tg_chains) {
+    if (chain.forwarded_today !== 0 || chain.errors_today !== 0) {
+      chain.forwarded_today = 0
+      chain.errors_today = 0
+      touched += 1
+    }
+  }
+  for (const chain of state.vk_chains) {
+    if (chain.forwarded_today !== 0 || chain.errors_today !== 0) {
+      chain.forwarded_today = 0
+      chain.errors_today = 0
+      touched += 1
+    }
+  }
+  await persist()
+  if (touched > 0) {
+    logger.info('adminPanelState: суточные счётчики цепочек сброшены (дата сменилась)', {
+      chains: touched,
+    })
+  }
 }
 
 export async function getAdminPanelState(): Promise<StateFile> {
