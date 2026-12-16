@@ -5,20 +5,20 @@ const assert = require('node:assert/strict');
 const Database = require('better-sqlite3');
 
 const {
-  listPendingMaxBookings,
   listPendingBookings,
   channelActivityStats,
   resolveSinceIso,
 } = require('../dist/services/homeOverviewService.js');
 
 const TODAY = '2026-03-10T00:00:00.000Z';
+const maxOnly = (ids, since, db) => listPendingBookings(ids, since, { sources: ['max'] }, db);
 
 function makeDb() {
   const db = new Database(':memory:');
   db.exec(`
-    CREATE TABLE posts (post_id TEXT PRIMARY KEY, chat_id INTEGER, text TEXT, photo_url TEXT, data TEXT DEFAULT '{}');
+    CREATE TABLE posts (post_id TEXT PRIMARY KEY, chat_id INTEGER, text TEXT, photo_url TEXT, data TEXT DEFAULT '{}', message_mid TEXT);
     CREATE TABLE comments (comment_id TEXT PRIMARY KEY, post_id TEXT, user_id INTEGER,
-      username TEXT, text TEXT, timestamp TEXT, data TEXT, source TEXT DEFAULT 'max');
+      username TEXT, text TEXT, timestamp TEXT, data TEXT, source TEXT DEFAULT 'max', tg_comment_id INTEGER, tg_chat_id INTEGER);
   `);
   const addPost = db.prepare('INSERT INTO posts (post_id, chat_id, text, photo_url) VALUES (?, ?, ?, ?)');
   const add = db.prepare(
@@ -51,7 +51,7 @@ function makeDb() {
 }
 
 test('only unanswered bookings made in MAX today are listed', () => {
-  const list = listPendingMaxBookings([-100], TODAY, makeDb());
+  const list = maxOnly([-100], TODAY, makeDb());
   assert.deepEqual(list.map((b) => b.comment_id), ['c1']);
   assert.equal(list[0].post_title, 'Плед');
   assert.equal(list[0].username, 'Анна');
@@ -60,8 +60,8 @@ test('only unanswered bookings made in MAX today are listed', () => {
 
 test('channels are filtered by id and an empty list yields nothing', () => {
   const db = makeDb();
-  assert.deepEqual(listPendingMaxBookings([-200], TODAY, db).map((b) => b.comment_id), ['c5']);
-  assert.deepEqual(listPendingMaxBookings([], TODAY, db), []);
+  assert.deepEqual(maxOnly([-200], TODAY, db).map((b) => b.comment_id), ['c5']);
+  assert.deepEqual(maxOnly([], TODAY, db), []);
 });
 
 test('channel stats count posts, comments and today comments', () => {
@@ -86,7 +86,7 @@ test('an admin of several channels sees only those channels, never others', () =
   db.prepare(
     "INSERT INTO comments (comment_id, post_id, user_id, username, text, timestamp, data, source) VALUES ('c9', 'p9', 9, 'Третий', 'Беру', '2026-03-10T13:00:00.000Z', '{}', 'max')",
   ).run();
-  const ids = (chats) => listPendingMaxBookings(chats, TODAY, db).map((b) => b.comment_id).sort();
+  const ids = (chats) => maxOnly(chats, TODAY, db).map((b) => b.comment_id).sort();
   assert.deepEqual(ids([-100, -200]), ['c1', 'c5']);
   assert.deepEqual(ids([-300]), ['c9']);
   assert.ok(!ids([-100, -200]).includes('c9'));
@@ -104,19 +104,38 @@ test('telegram bookings: first unanswered Telegram comment under a post, scoped 
   add.run('t1', 'p7', 20, 'Нина', 'Беру в тг', '2026-03-10T13:00:00.000Z', '{}', 'telegram');
   add.run('t2', 'p8', 21, 'Лёва', 'Отвечено в тг', '2026-03-10T13:10:00.000Z', JSON.stringify({ answered_in_telegram: true }), 'telegram');
 
-  const all = listPendingBookings([-100], TODAY, { source: 'telegram' }, db);
+  const all = listPendingBookings([-100], TODAY, { sources: ['telegram'] }, db);
   assert.deepEqual(all.map((b) => b.comment_id).sort(), ['c3', 'c4a', 't1'].sort());
   assert.ok(all.every((b) => b.source === 'telegram'));
 
   const scoped = listPendingBookings(
     [-100],
     TODAY,
-    { source: 'telegram', tgChannelIds: new Set(['-1001']) },
+    { sources: ['telegram'], tgChannelIds: new Set(['-1001']) },
     db,
   );
   assert.deepEqual(scoped.map((b) => b.comment_id).sort(), ['c3', 't1'].sort());
   assert.equal(scoped.find((b) => b.comment_id === 'c3').tg_channel_id, '-1001');
 
-  const max = listPendingBookings([-100], TODAY, {}, db);
+  const max = maxOnly([-100], TODAY, db);
   assert.deepEqual(max.map((b) => b.comment_id), ['c1']);
+});
+
+test('both platforms: first comment of each post, tagged with its platform and link data', () => {
+  const db = makeDb();
+  db.prepare("UPDATE posts SET message_mid = 'mid3', data = ? WHERE post_id = 'p3'").run(
+    JSON.stringify({ tg_channel_id: '-1001', tg_msg_id: 77, channel_post_url: 'https://max.ru/c/3' }),
+  );
+  db.prepare("UPDATE comments SET tg_comment_id = 555, tg_chat_id = -1009 WHERE comment_id = 'c3'").run();
+  const both = listPendingBookings([-100], TODAY, {}, db);
+  const byId = Object.fromEntries(both.map((b) => [b.comment_id, b]));
+  assert.deepEqual(Object.keys(byId).sort(), ['c1', 'c3', 'c4a']);
+  assert.equal(byId.c1.source, 'max');
+  assert.equal(byId.c3.source, 'telegram');
+  assert.equal(byId.c3.tg_comment_id, 555);
+  assert.equal(byId.c3.tg_chat_id, -1009);
+  assert.equal(byId.c3.tg_post_msg_id, 77);
+  assert.equal(byId.c3.max_post_url, 'https://max.ru/c/3');
+  assert.equal(byId.c3.message_mid, 'mid3');
+  assert.equal(byId.c1.tg_comment_id, null);
 });

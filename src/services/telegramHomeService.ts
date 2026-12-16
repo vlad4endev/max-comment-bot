@@ -10,6 +10,7 @@ import { ensureAdminPanelStateLoaded, listTgChainsSync } from '../api/adminPanel
 import {
   channelActivityStats,
   listPendingBookings,
+  type BookingSource,
   type ChannelActivityStats,
   type PendingBooking,
 } from './homeOverviewService'
@@ -50,11 +51,12 @@ export interface TelegramHomeOverview {
   stats: Map<string, ChannelActivityStats>
   bookings: PendingBooking[]
   total: number
+  bySource: Record<BookingSource, number>
 }
 
 /**
- * Брони без ответа (первый комментарий под постом пришёл из Telegram) и счётчики по каждому
- * TG-каналу пользователя.
+ * Брони без ответа (из Telegram и из MAX, под постами связанных MAX-каналов) и счётчики по
+ * каждому TG-каналу пользователя.
  */
 export async function buildTelegramHomeOverview(
   telegramUserId: number,
@@ -74,7 +76,6 @@ export async function buildTelegramHomeOverview(
   }
 
   const all = listPendingBookings([...maxToTg.keys()], sinceIso, {
-    source: 'telegram',
     tgChannelIds: tgIds,
   }).map((b) => {
     if (b.tg_channel_id) return b
@@ -101,5 +102,10 @@ export async function buildTelegramHomeOverview(
     stats.set(ch.chat_id, sum)
   }
 
-  return { stats, bookings: all.slice(0, MAX_ITEMS), total: all.length }
+  const bySource: Record<BookingSource, number> = { max: 0, telegram: 0 }
+  for (const b of all) {
+    bySource[b.source] += 1
+  }
+
+  return { stats, bookings: all.slice(0, MAX_ITEMS), total: all.length, bySource }
 }

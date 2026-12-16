@@ -36,7 +36,7 @@ import { clientContactStore } from '../services/clientContactStore'
 import { buildClientCardActivity } from '../services/clientCardService'
 import {
   channelActivityStats,
-  listPendingMaxBookings,
+  listPendingBookings,
   resolveSinceIso,
 } from '../services/homeOverviewService'
 import { notifyUserAboutMiniappReply, syncAdminCommentNotification } from '../services/notificationService'
@@ -62,6 +62,7 @@ import {
 } from '../services/telegramMiniappService'
 import { telegramChannelRegistry } from '../services/telegramChannelRegistry'
 import { buildTelegramHomeOverview } from '../services/telegramHomeService'
+import { attachBookingLinks } from '../services/bookingLinks'
 import { telegramChannelNotifyLinkStore } from '../services/telegramChannelNotifyLinkStore'
 import type { Post } from '../services/postStore'
 import { isPostCommentsClosedInMax, postStore, resolveChannelPostUrl } from '../services/postStore'
@@ -1329,7 +1330,7 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     }
   })
 
-  /** Admin home: today's unanswered bookings made in MAX (Telegram/VK-synced comments are excluded). */
+  /** Admin home: today's unanswered bookings from MAX and Telegram comments (VK is not counted). */
   router.get('/pending-bookings', async (req, res) => {
     const claimedUserId = parsePositiveInt(req.query.user_id)
     if (!claimedUserId) {
@@ -1348,7 +1349,8 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
           supported: true,
           platform: 'telegram',
           total: overview.total,
-          items: overview.bookings.map((b) => ({
+          by_source: overview.bySource,
+          items: attachBookingLinks(overview.bookings).map((b) => ({
             ...b,
             channel_title:
               (b.tg_channel_id ? telegramChannelRegistry.getChannel(b.tg_channel_id)?.title : null) ??
@@ -1368,12 +1370,17 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     }
     try {
       const adminChannelIds = await listChannelChatIdsWhereUserIsAdminCached(deps.bot, userId)
-      const all = listPendingMaxBookings(adminChannelIds, resolveSinceIso(req.query.since))
+      const all = listPendingBookings(adminChannelIds, resolveSinceIso(req.query.since))
       const items = all.slice(0, 100)
+      const bySource = { max: 0, telegram: 0 }
+      for (const b of all) {
+        bySource[b.source] += 1
+      }
 
       const missingByChat = new Map<number, number[]>()
       for (const b of items) {
-        if (!b.avatar_url) {
+        // Аватары MAX-пользователей берём из MAX; id Telegram-авторов в MAX не существуют.
+        if (!b.avatar_url && b.source === 'max') {
           const list = missingByChat.get(b.chat_id) ?? []
           list.push(b.user_id)
           missingByChat.set(b.chat_id, list)
@@ -1393,7 +1400,8 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       res.json({
         supported: true,
         total: all.length,
-        items: items.map((b) => ({
+        by_source: bySource,
+        items: attachBookingLinks(items).map((b) => ({
           ...b,
           avatar_url: b.avatar_url ?? avatars.get(b.user_id) ?? null,
           channel_title: channelRegistry.getChannel(b.chat_id)?.title ?? null,
@@ -1447,7 +1455,7 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       const live = req.query.live === '1' || req.query.live === 'true'
       const sinceIso = resolveSinceIso(req.query.since)
       const pendingByChat = new Map<number, number>()
-      for (const b of listPendingMaxBookings(adminChannelIds, sinceIso)) {
+      for (const b of listPendingBookings(adminChannelIds, sinceIso)) {
         const key = Math.abs(b.chat_id)
         pendingByChat.set(key, (pendingByChat.get(key) ?? 0) + 1)
       }

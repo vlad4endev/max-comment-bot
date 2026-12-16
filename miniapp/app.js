@@ -1859,6 +1859,54 @@
         return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
       }
 
+      function openPostLink(url) {
+        var bridge = getWebAppBridge()
+        var isTgUrl = /^https:\/\/t\.me\//i.test(url)
+        try {
+          if (bridge) {
+            if (isTgUrl && typeof bridge.openTelegramLink === 'function') {
+              bridge.openTelegramLink(url)
+              return
+            }
+            if (!isTgUrl && typeof bridge.openMaxLink === 'function' && !inTelegram) {
+              bridge.openMaxLink(url)
+              return
+            }
+            if (typeof bridge.openLink === 'function') {
+              bridge.openLink(url)
+              return
+            }
+          }
+        } catch (e) {}
+        if (!window.open(url, '_blank')) window.location.href = url
+      }
+
+      /**
+       * Куда ведёт «Ответить»: первичная кнопка — платформа, где оставлена бронь; вторая — пост на другой
+       * платформе. Telegram — ссылка на ветку комментариев; MAX внутри MAX-аппа — окно комментариев аппа,
+       * внутри Telegram-аппа — публичная ссылка на пост в MAX (если она известна).
+       */
+      function bookingActions(b) {
+        var links = b.links || {}
+        var tgTarget = links.telegram ? { label: 'Telegram', url: links.telegram } : null
+        var maxTarget = { label: 'MAX', url: inTelegram && links.max ? links.max : null }
+        var fromTg = b.source === 'telegram'
+        var primary = fromTg ? tgTarget : maxTarget
+        var secondary = fromTg ? maxTarget : tgTarget
+        if (!primary) {
+          return {
+            primary: { label: '', url: null, text: 'Ответить' },
+            secondary: null,
+          }
+        }
+        return {
+          primary: { label: primary.label, url: primary.url, text: 'Ответить в ' + primary.label },
+          secondary: secondary
+            ? { label: secondary.label, url: secondary.url, text: 'Пост в ' + secondary.label }
+            : null,
+        }
+      }
+
       function openBookingPost(b) {
         var sp = new URLSearchParams(location.search)
         sp.set('post_id', String(b.post_id))
@@ -1868,6 +1916,7 @@
       }
 
       var bookingsCache = []
+      var bookingsPayload = {}
       var bookingsExpanded = false
 
       function renderBookings(payload) {
@@ -1875,15 +1924,24 @@
         var countEl = document.getElementById('homeBookingsCount')
         if (!host) return
         bookingsCache = payload.items || []
+        bookingsPayload = payload
         var total = typeof payload.total === 'number' ? payload.total : bookingsCache.length
         if (countEl) {
           countEl.textContent = String(total)
           countEl.classList.toggle('warn', total > 0)
         }
+        var subEl = document.getElementById('homeBookingsSub')
+        if (subEl) {
+          var bySrc = payload.by_source
+          subEl.textContent =
+            bySrc && typeof bySrc.max === 'number' && typeof bySrc.telegram === 'number'
+              ? 'Сегодня: MAX — ' + bySrc.max + ' · Telegram — ' + bySrc.telegram
+              : 'Сегодня, из MAX и Telegram.'
+        }
         if (!bookingsCache.length) {
           host.innerHTML =
             '<div class="booking-empty">' + miniIcon('checkCircle') +
-            '<strong>Все брони обработаны</strong>Новые брони из ' + (inTelegram ? 'Telegram' : 'MAX') + ' появятся здесь.</div>'
+            '<strong>Все брони обработаны</strong>Новые брони из MAX и Telegram появятся здесь.</div>'
           return
         }
         var shown = bookingsExpanded ? bookingsCache : bookingsCache.slice(0, 3)
@@ -1891,6 +1949,7 @@
           shown
             .map(function (b, i) {
               var wait = bookingWaitLabel(b.timestamp)
+              var acts = bookingActions(b)
               var avInner = b.avatar_url
                 ? '<img src="' + esc(b.avatar_url) + '" alt="" loading="lazy" />'
                 : esc(initials(b.username))
@@ -1902,14 +1961,22 @@
                 '<div class="booking-head">' +
                 '<div class="booking-av">' + avInner + '</div>' +
                 '<div class="booking-who"><div class="booking-name">' + esc(b.username || 'Клиент') + '</div>' +
-                '<div class="booking-meta">в ' + esc(bookingTimeLabel(b.timestamp)) + (b.source === 'telegram' ? ' · Telegram' : '') + '</div></div>' +
+                '<div class="booking-meta">в ' + esc(bookingTimeLabel(b.timestamp)) +
+                '<span class="bk-src ' + (b.source === 'telegram' ? 'bk-src-tg' : 'bk-src-max') + '">' +
+                (b.source === 'telegram' ? 'Telegram' : 'MAX') + '</span></div></div>' +
                 '<span class="booking-wait' + (wait.late ? ' late' : '') + '">ждёт ' + esc(wait.text) + '</span>' +
                 '</div>' +
                 '<p class="booking-text">' + esc(b.text || (b.photo_count ? 'Фото' : '…')) + '</p>' +
                 '<div class="booking-post">' + thumb +
                 '<div style="min-width:0;flex:1"><div class="booking-post-title">' + esc(b.post_title) + '</div>' +
                 (b.channel_title ? '<div class="booking-post-channel">' + esc(b.channel_title) + '</div>' : '') +
-                '</div><button type="button" class="booking-reply" data-act="reply">Ответить</button></div>' +
+                '</div></div>' +
+                '<div class="booking-actions">' +
+                '<button type="button" class="booking-reply" data-act="primary">' + esc(acts.primary.text) + '</button>' +
+                (acts.secondary
+                  ? '<button type="button" class="booking-alt" data-act="secondary">' + esc(acts.secondary.text) + '</button>'
+                  : '') +
+                '</div>' +
                 '</article>'
               )
             })
@@ -1926,16 +1993,22 @@
         host.addEventListener('click', function (ev) {
           var actEl = ev.target.closest('[data-act]') || ev.target.closest('.booking-card')
           if (!actEl) return
-          var act = actEl.getAttribute('data-act') || 'reply'
+          var act = actEl.getAttribute('data-act') || 'open'
           if (act === 'more') {
             bookingsExpanded = true
-            renderBookings({ items: bookingsCache, total: bookingsCache.length })
+            renderBookings(bookingsPayload)
             return
           }
           var card = actEl.closest('.booking-card')
           var b = card ? bookingsCache[parseInt(card.getAttribute('data-idx'), 10)] : null
           if (!b) return
-          if (act === 'reply') openBookingPost(b)
+          if (act === 'open') {
+            openBookingPost(b)
+            return
+          }
+          var target = bookingActions(b)[act === 'secondary' ? 'secondary' : 'primary']
+          if (target && target.url) openPostLink(target.url)
+          else openBookingPost(b)
         })
       }
 
@@ -1943,10 +2016,6 @@
         if (apiUid == null || isStaleHomeBoot()) return
         var host = document.getElementById('homeBookingsList')
         showHomeSection('homeBookingsBlock', true)
-        var bookingsSub = document.getElementById('homeBookingsSub')
-        if (bookingsSub && inTelegram) {
-          bookingsSub.textContent = 'Сегодня, из Telegram. Комментарии, оставленные в MAX, не учитываются.'
-        }
         if (host && !bookingsCache.length) {
           host.innerHTML = '<div class="booking-skeleton"></div><div class="booking-skeleton"></div>'
         }
