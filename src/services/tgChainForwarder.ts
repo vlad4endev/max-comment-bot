@@ -25,6 +25,7 @@ import { postStore } from './postStore'
 import { resolveCanonicalChannelChatId } from './resolveChannelChatId'
 import { telegramMessageMatchesTgChain } from '../utils/tgChannelMatch'
 import { logger } from '../utils/logger'
+import { resolveTgDocumentKind, videoUploadName } from '../utils/tgDocumentKind'
 import { recordDeadLetter } from './commentDeadLetterStore'
 import { handleTgCommentEdited } from './commentEditDeleteSync'
 import { sendAdminAlert } from '../utils/alertService'
@@ -711,6 +712,62 @@ function tgDocumentUploadMeta(msg: TgMessage): { filename: string; contentType: 
   return { filename, contentType }
 }
 
+/**
+ * Telegram-document → вложение MAX.
+ * Картинка и видео (даже с именем UUID и mime application/octet-stream) уходят
+ * как image/video, чтобы альбом остался галереей, а не карточками «Скачать».
+ */
+async function uploadTgDocumentAttachmentOnce(
+  bot: Bot,
+  tgToken: string,
+  msg: TgMessage,
+): Promise<AttachmentRequest> {
+  const fileId = msg.document?.file_id
+  if (!fileId) {
+    throw new Error(`document missing on message ${msg.message_id}`)
+  }
+  const url = await getTgFileUrl(tgToken, fileId)
+  if (!url) throw new Error(`no TG document url (${msg.message_id})`)
+  const fileBuf = await downloadTgFileBuffer(url)
+  const kind = resolveTgDocumentKind(msg.document, fileBuf)
+  if (kind === 'image') {
+    const token = await uploadImageBufferToMax(bot, fileBuf, url)
+    return { type: 'image', payload: { token } }
+  }
+  if (kind === 'video') {
+    const meta = videoUploadName(msg.document?.file_name, msg.document?.mime_type)
+    const token = await uploadBufferToMax(bot, 'video', fileBuf, meta.filename, meta.contentType)
+    return { type: 'video', payload: { token } }
+  }
+  const meta = tgDocumentUploadMeta(msg)
+  const token = await uploadBufferToMax(bot, 'file', fileBuf, meta.filename, meta.contentType)
+  return { type: 'file', payload: { token } }
+}
+
+async function uploadTgDocumentAttachment(
+  bot: Bot,
+  tgToken: string,
+  msg: TgMessage,
+): Promise<AttachmentRequest> {
+  let lastErr: unknown
+  for (let attempt = 1; attempt <= PHOTO_UPLOAD_ATTEMPTS; attempt += 1) {
+    try {
+      return await uploadTgDocumentAttachmentOnce(bot, tgToken, msg)
+    } catch (err: unknown) {
+      lastErr = err
+      logger.warn('[tgChain] document upload failed', {
+        messageId: msg.message_id,
+        attempt,
+        err,
+      })
+      if (attempt < PHOTO_UPLOAD_ATTEMPTS) {
+        await sleep(400 * attempt)
+      }
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('document upload failed')
+}
+
 function scheduleCommentAttach(
   bot: Bot,
   chain: TgChainRecord,
@@ -1138,26 +1195,16 @@ async function forwardOneTgMessageToMax(
     }
   }
   if (msg.document?.file_id) {
-    const url = await getTgFileUrl(tgToken, msg.document.file_id)
-    if (url) {
-      try {
-        const fileBuf = await downloadTgFileBuffer(url)
-        const meta = tgDocumentUploadMeta(msg)
-        const fileToken = await uploadBufferToMax(bot, 'file', fileBuf, meta.filename, meta.contentType)
-        await throttleMaxChatSend(chatId)
-        const sent = await maxApi(() =>
-          bot.api.sendMessageToChat(chatId, messageText, {
-            attachments: [{ type: 'file', payload: { token: fileToken } } as AttachmentRequest],
-          }),
-        )
-        return sent.body?.mid ?? null
-      } catch (err: unknown) {
-        logger.warn('[tgChain] document upload failed — sending caption if any', {
-          messageId: msg.message_id,
-          err,
-        })
-      }
-    }
+    // Картинка/видео файлом публикуются как image/video. Ошибка загрузки не
+    // превращается в отдельный текстовый пост — очередь повторит сообщение целиком.
+    const att = await uploadTgDocumentAttachment(bot, tgToken, msg)
+    await throttleMaxChatSend(chatId)
+    const sent = await maxApi(() =>
+      bot.api.sendMessageToChat(chatId, messageText, {
+        attachments: [att],
+      }),
+    )
+    return sent.body?.mid ?? null
   }
   // Text-only posts, or media upload failed: still publish caption so the queue does not stall.
   // (Previously `!hasMedia` blocked caption after video/doc failure — log said "sending caption" but returned null.)
@@ -1281,12 +1328,7 @@ async function uploadAlbumExtraAttachment(
         return { type: 'video', payload: { token } } as AttachmentRequest
       }
       if (msg.document?.file_id) {
-        const url = await getTgFileUrl(tgToken, msg.document.file_id)
-        if (!url) throw new Error(`no TG document url (${msg.message_id})`)
-        const fileBuf = await downloadTgFileBuffer(url)
-        const meta = tgDocumentUploadMeta(msg)
-        const token = await uploadBufferToMax(bot, 'file', fileBuf, meta.filename, meta.contentType)
-        return { type: 'file', payload: { token } } as AttachmentRequest
+        return uploadTgDocumentAttachmentOnce(bot, tgToken, msg)
       }
       throw new Error(`album extra media missing on message ${msg.message_id}`)
     } catch (err: unknown) {
@@ -1368,13 +1410,8 @@ async function buildSingleMessageAttachments(
     }
   }
   if (msg.document?.file_id) {
-    const url = await getTgFileUrl(tgToken, msg.document.file_id)
-    if (!url) return []
     try {
-      const fileBuf = await downloadTgFileBuffer(url)
-      const meta = tgDocumentUploadMeta(msg)
-      const token = await uploadBufferToMax(bot, 'file', fileBuf, meta.filename, meta.contentType)
-      return [{ type: 'file', payload: { token } } as AttachmentRequest]
+      return [await uploadTgDocumentAttachment(bot, tgToken, msg)]
     } catch (err: unknown) {
       logger.warn('[tgChain] edit/single document skipped', { messageId: msg.message_id, err })
       return []
@@ -1386,8 +1423,9 @@ async function buildSingleMessageAttachments(
 /**
  * MAX отклоняет сообщение с двумя и более файловыми вложениями
  * (400 «Must be only one file attachment in message»), поэтому альбом
- * разбиваем на несколько сообщений: все картинки вместе, каждое
- * не-графическое вложение (видео/документ) — отдельным сообщением.
+ * разбиваем на несколько сообщений: все картинки вместе (включая фото,
+ * пришедшие из Telegram как document), каждое видео и настоящий файл —
+ * отдельным сообщением.
  */
 export function splitAlbumAttachmentsForMax(attachments: AttachmentRequest[]): AttachmentRequest[][] {
   const images: AttachmentRequest[] = []
