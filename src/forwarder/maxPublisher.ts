@@ -2,10 +2,11 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import axios from 'axios'
-import FormData from 'form-data'
 
 import { formatAxiosRequestError } from '../utils/axiosApiError'
+import { uploadToMaxCdn } from '../utils/maxMediaUpload'
 import { prepareMessengerHtmlText } from '../utils/messengerHtml'
+import { imageUploadName, resolveTgDocumentKind, videoUploadName } from '../utils/tgDocumentKind'
 
 /** Официальный API MAX (как в @maxhub/max-bot-api). Старый botapi.max.ru/messages/sendMessage даёт 404. */
 const MAX_API = 'https://platform-api.max.ru'
@@ -52,18 +53,16 @@ async function uploadBufferToMax(
       headers: maxAuthHeaders(token),
       timeout: MAX_UPLOAD_TIMEOUT_MS,
     })
-    const uploadUrl = slot.data.url
-    const uploadToken = slot.data.token
-    const form = new FormData()
-    form.append('data', buffer, { filename, contentType })
-    await axios.post(uploadUrl, form, {
-      headers: form.getHeaders(),
-      timeout: MAX_UPLOAD_TIMEOUT_MS,
+    return await uploadToMaxCdn({
+      uploadUrl: slot.data.url,
+      slotToken: slot.data.token,
+      type,
+      buffer,
+      filename,
+      contentType,
+      timeoutMs: MAX_UPLOAD_TIMEOUT_MS,
+      maxBytes: Number.MAX_SAFE_INTEGER,
     })
-    if (!uploadToken) {
-      throw new Error('MAX upload: missing token in uploads response')
-    }
-    return uploadToken
   } catch (err: unknown) {
     throw new Error(formatAxiosRequestError(err))
   }
@@ -78,22 +77,50 @@ interface MaxAttachmentFromFile {
   contentType?: string
 }
 
+function documentKindFromBuffer(
+  buffer: Buffer,
+  filename: string,
+  contentType: string,
+): { type: MaxAttachmentType; filename: string; contentType: string } {
+  const kind = resolveTgDocumentKind({ file_name: filename, mime_type: contentType }, buffer)
+  if (kind === 'image') {
+    const meta = imageUploadName(buffer, filename, contentType)
+    return { type: 'image', filename: meta.filename, contentType: meta.contentType }
+  }
+  if (kind === 'video') {
+    const meta = videoUploadName(filename, contentType)
+    return { type: 'video', filename: meta.filename, contentType: meta.contentType }
+  }
+  return {
+    type: 'file',
+    filename: filename.trim() || 'file.bin',
+    contentType: contentType.trim() || 'application/octet-stream',
+  }
+}
+
 async function uploadFileToMaxAttachmentToken(
   token: string,
   item: MaxAttachmentFromFile,
 ): Promise<{ type: MaxAttachmentType; payload: { token: string } }> {
   const buffer = await fs.readFile(item.filePath)
   const fallbackName = path.basename(item.filePath)
-  const filename = item.filename ?? fallbackName
-  const contentType =
+  let type = item.type
+  let filename = item.filename ?? fallbackName
+  let contentType =
     item.contentType ??
     (item.type === 'image'
       ? 'image/jpeg'
       : item.type === 'video'
         ? 'video/mp4'
         : 'application/octet-stream')
-  const uploadToken = await uploadBufferToMax(token, item.type, buffer, filename, contentType)
-  return { type: item.type, payload: { token: uploadToken } }
+  if (item.type === 'file') {
+    const kind = documentKindFromBuffer(buffer, filename, contentType)
+    type = kind.type
+    filename = kind.filename
+    contentType = kind.contentType
+  }
+  const uploadToken = await uploadBufferToMax(token, type, buffer, filename, contentType)
+  return { type, payload: { token: uploadToken } }
 }
 
 export interface MaxSendOptions {
@@ -207,10 +234,11 @@ export async function sendDocumentFileToMax(
   const buffer = await fs.readFile(filePath)
   const name = options?.filename ?? path.basename(filePath)
   const contentType = options?.contentType ?? 'application/octet-stream'
-  const uploadToken = await uploadBufferToMax(token, 'file', buffer, name, contentType)
+  const kind = documentKindFromBuffer(buffer, name, contentType)
+  const uploadToken = await uploadBufferToMax(token, kind.type, buffer, kind.filename, kind.contentType)
   await postMessage(token, chatId, {
     text: caption.substring(0, 1024) || '\u00a0',
-    attachments: [{ type: 'file', payload: { token: uploadToken } }],
+    attachments: [{ type: kind.type, payload: { token: uploadToken } }],
   })
 }
 
@@ -275,10 +303,11 @@ export async function sendDocumentToMax(
   const buffer = Buffer.from(response.data)
   const name = options?.filename ?? guessFilenameFromUrl(documentUrl, 'file.bin')
   const contentType = options?.contentType ?? 'application/octet-stream'
-  const uploadToken = await uploadBufferToMax(token, 'file', buffer, name, contentType)
+  const kind = documentKindFromBuffer(buffer, name, contentType)
+  const uploadToken = await uploadBufferToMax(token, kind.type, buffer, kind.filename, kind.contentType)
   await postMessage(token, chatId, {
     text: caption.substring(0, 1024) || '\u00a0',
-    attachments: [{ type: 'file', payload: { token: uploadToken } }],
+    attachments: [{ type: kind.type, payload: { token: uploadToken } }],
   })
 }
 
@@ -292,17 +321,24 @@ export async function sendMediaAlbumFilesToMax(
   if (media.length === 0) {
     throw new Error('MAX album: empty media list')
   }
-  const attachments: Record<string, unknown>[] = await Promise.all(
-    media.map((item) => uploadFileToMaxAttachmentToken(token, item)),
-  )
-  const keyboard = resolveMaxKeyboard(options)
-  if (keyboard) {
-    attachments.push(maxInlineKeyboardAttachment(keyboard))
+  const uploaded = await Promise.all(media.map((item) => uploadFileToMaxAttachmentToken(token, item)))
+  const gallery = uploaded.filter((item) => item.type !== 'file')
+  const files = uploaded.filter((item) => item.type === 'file')
+  const groups = [
+    ...(gallery.length > 0 ? [gallery] : []),
+    ...files.map((item) => [item]),
+  ]
+  for (let i = 0; i < groups.length; i += 1) {
+    const attachments: Record<string, unknown>[] = groups[i]!.map((item) => item)
+    const keyboard = i === 0 ? resolveMaxKeyboard(options) : null
+    if (keyboard) {
+      attachments.push(maxInlineKeyboardAttachment(keyboard))
+    }
+    await postMessage(token, chatId, {
+      ...buildMaxTextPayload(i === 0 ? caption : '', 1024),
+      attachments,
+    })
   }
-  await postMessage(token, chatId, {
-    ...buildMaxTextPayload(caption, 1024),
-    attachments,
-  })
 }
 
 function guessFilenameFromUrl(url: string, fallback: string): string {

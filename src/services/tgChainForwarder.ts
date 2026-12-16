@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
 import axios from 'axios'
-import FormData from 'form-data'
 import pLimit from 'p-limit'
 import type { Bot } from '@maxhub/max-bot-api'
 import type { AttachmentRequest, ImageAttachmentRequest } from '@maxhub/max-bot-api/types'
@@ -25,6 +24,8 @@ import { postStore } from './postStore'
 import { resolveCanonicalChannelChatId } from './resolveChannelChatId'
 import { telegramMessageMatchesTgChain } from '../utils/tgChannelMatch'
 import { logger } from '../utils/logger'
+import { uploadToMaxCdn } from '../utils/maxMediaUpload'
+import { resolveTgDocumentKind, videoUploadName } from '../utils/tgDocumentKind'
 import { recordDeadLetter } from './commentDeadLetterStore'
 import { handleTgCommentEdited } from './commentEditDeleteSync'
 import { sendAdminAlert } from '../utils/alertService'
@@ -107,6 +108,9 @@ const TG_QUEUE_DRAIN_MS = 400
 /** Telegram media group ограничен 10 элементами. */
 const TG_ALBUM_MAX_MEDIA_PER_POST = 10
 const MEDIA_DOWNLOAD_TIMEOUT_MS = 45_000
+/** Видео тяжелее фото: и скачивание из Telegram, и resumable-загрузка в MAX. */
+const VIDEO_TRANSFER_TIMEOUT_MS = 120_000
+const VIDEO_ATTACH_SETTLE_MS = 1_500
 const MEDIA_MAX_BYTES = 32 * 1024 * 1024
 /** Глобальный потолок, чтобы все связки вместе не забили сеть. */
 const GLOBAL_ALBUM_UPLOAD_CONCURRENCY = 8
@@ -570,29 +574,6 @@ async function downloadTgFileBuffer(
   })
 }
 
-function compactUnknown(value: unknown, maxLen = 240): string {
-  try {
-    const text = JSON.stringify(value)
-    if (!text) return String(value)
-    return text.length > maxLen ? `${text.slice(0, maxLen)}…` : text
-  } catch {
-    return String(value)
-  }
-}
-
-function tokenFromUploadUrl(url: string): string | null {
-  try {
-    const parsed = new URL(url)
-    for (const key of ['token', 'tk', 'upload_token']) {
-      const value = parsed.searchParams.get(key)?.trim()
-      if (value) return value
-    }
-  } catch {
-    /* ignore */
-  }
-  return null
-}
-
 function tokenFromUnknown(value: unknown): string | null {
   if (typeof value === 'string' && value.trim()) return value.trim()
   if (!value || typeof value !== 'object') return null
@@ -668,10 +649,9 @@ async function uploadImageBufferToMax(bot: Bot, buffer: Buffer, url: string): Pr
 }
 
 /**
- * Загружает буфер в MAX напрямую (multipart), минуя SDK: uploadVideo/uploadFile
- * SDK ждут JSON от upload-эндпоинта, а MAX на большие файлы отвечает XML
- * (`<retval>1</retval>`) — SyntaxError и вечные ретраи альбомов с видео.
- * Токен вложения берём из тела ответа, слота или URL (как у картинок).
+ * Загружает буфер в MAX напрямую.
+ * Видео с токеном из POST /uploads уходит resumable (Content-Range): CDN отвечает
+ * XML `<retval>1</retval>`, а не JSON, и разбор JSON ронял перенос ролика.
  */
 async function uploadBufferToMax(
   bot: Bot,
@@ -682,33 +662,148 @@ async function uploadBufferToMax(
 ): Promise<string> {
   return maxApi(async () => {
     const slot = await bot.api.raw.uploads.getUploadUrl({ type })
-    const form = new FormData()
-    form.append('data', buffer, { filename, contentType })
-    const uploaded = await axios.post<unknown>(slot.url, form, {
-      headers: form.getHeaders(),
-      timeout: MEDIA_DOWNLOAD_TIMEOUT_MS,
-      maxContentLength: MEDIA_MAX_BYTES,
-      maxBodyLength: MEDIA_MAX_BYTES,
+    return uploadToMaxCdn({
+      uploadUrl: slot.url,
+      slotToken: slot.token,
+      type,
+      buffer,
+      filename,
+      contentType,
+      timeoutMs: type === 'video' ? VIDEO_TRANSFER_TIMEOUT_MS : MEDIA_DOWNLOAD_TIMEOUT_MS,
+      maxBytes: MEDIA_MAX_BYTES,
     })
-    const token =
-      tokenFromUnknown(uploaded.data) ??
-      (typeof slot.token === 'string' && slot.token.trim() ? slot.token.trim() : null) ??
-      tokenFromUploadUrl(slot.url)
-    if (token) return token
-    throw new Error(`MAX ${type} upload: no token (${compactUnknown(uploaded.data)})`)
   })
 }
 
-function tgVideoUploadMeta(msg: TgMessage): { filename: string; contentType: string } {
-  const filename = msg.video?.file_name?.trim() || 'video.mp4'
-  const contentType = msg.video?.mime_type?.trim() || 'video/mp4'
-  return { filename, contentType }
+type TgVideoSource = { file_id: string; file_name?: string; mime_type?: string; file_size?: number }
+
+/** Ролик Telegram: video, кружок video_note или animation (mp4), но не GIF. */
+function tgVideoSource(msg: TgMessage): TgVideoSource | null {
+  if (msg.video?.file_id) return msg.video
+  if (msg.video_note?.file_id) {
+    return { file_id: msg.video_note.file_id, file_name: 'video.mp4', mime_type: 'video/mp4' }
+  }
+  if (msg.animation?.file_id) {
+    const mime = msg.animation.mime_type?.toLowerCase() ?? ''
+    const name = msg.animation.file_name ?? ''
+    if (mime.startsWith('image/') || /\.gif$/i.test(name)) return null
+    return {
+      file_id: msg.animation.file_id,
+      file_name: msg.animation.file_name,
+      mime_type: msg.animation.mime_type || 'video/mp4',
+      file_size: msg.animation.file_size,
+    }
+  }
+  return null
+}
+
+function tgGifAnimation(msg: TgMessage): { file_id: string } | null {
+  if (!msg.animation?.file_id || tgVideoSource(msg)) return null
+  return msg.animation
+}
+
+async function uploadTgVideoAttachmentOnce(
+  bot: Bot,
+  tgToken: string,
+  source: TgVideoSource,
+  messageId: number,
+): Promise<AttachmentRequest> {
+  const url = await getTgFileUrl(tgToken, source.file_id)
+  if (!url) {
+    const tooBig = (source.file_size ?? 0) > 20 * 1024 * 1024
+    throw new Error(
+      tooBig
+        ? `видео ${messageId} больше 20 МБ — Bot API Telegram не отдаёт файл`
+        : `no TG video url (${messageId})`,
+    )
+  }
+  const videoBuf = await downloadTgFileBuffer(url, VIDEO_TRANSFER_TIMEOUT_MS)
+  const meta = videoUploadName(source.file_name, source.mime_type)
+  const token = await uploadBufferToMax(bot, 'video', videoBuf, meta.filename, meta.contentType)
+  return { type: 'video', payload: { token } }
+}
+
+async function uploadTgVideoAttachment(
+  bot: Bot,
+  tgToken: string,
+  source: TgVideoSource,
+  messageId: number,
+): Promise<AttachmentRequest> {
+  let lastErr: unknown
+  for (let attempt = 1; attempt <= PHOTO_UPLOAD_ATTEMPTS; attempt += 1) {
+    try {
+      return await uploadTgVideoAttachmentOnce(bot, tgToken, source, messageId)
+    } catch (err: unknown) {
+      lastErr = err
+      logger.warn('[tgChain] video upload failed', { messageId, attempt, err })
+      if (attempt < PHOTO_UPLOAD_ATTEMPTS) {
+        await sleep(400 * attempt)
+      }
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('video upload failed')
 }
 
 function tgDocumentUploadMeta(msg: TgMessage): { filename: string; contentType: string } {
   const filename = msg.document?.file_name?.trim() || 'file.bin'
   const contentType = msg.document?.mime_type?.trim() || 'application/octet-stream'
   return { filename, contentType }
+}
+
+/**
+ * Telegram-document → вложение MAX.
+ * Картинка и видео (даже с именем UUID и mime application/octet-stream) уходят
+ * как image/video, чтобы альбом остался галереей, а не карточками «Скачать».
+ */
+async function uploadTgDocumentAttachmentOnce(
+  bot: Bot,
+  tgToken: string,
+  msg: TgMessage,
+): Promise<AttachmentRequest> {
+  const fileId = msg.document?.file_id
+  if (!fileId) {
+    throw new Error(`document missing on message ${msg.message_id}`)
+  }
+  const url = await getTgFileUrl(tgToken, fileId)
+  if (!url) throw new Error(`no TG document url (${msg.message_id})`)
+  const fileBuf = await downloadTgFileBuffer(url)
+  const kind = resolveTgDocumentKind(msg.document, fileBuf)
+  if (kind === 'image') {
+    const token = await uploadImageBufferToMax(bot, fileBuf, url)
+    return { type: 'image', payload: { token } }
+  }
+  if (kind === 'video') {
+    const meta = videoUploadName(msg.document?.file_name, msg.document?.mime_type)
+    const token = await uploadBufferToMax(bot, 'video', fileBuf, meta.filename, meta.contentType)
+    return { type: 'video', payload: { token } }
+  }
+  const meta = tgDocumentUploadMeta(msg)
+  const token = await uploadBufferToMax(bot, 'file', fileBuf, meta.filename, meta.contentType)
+  return { type: 'file', payload: { token } }
+}
+
+async function uploadTgDocumentAttachment(
+  bot: Bot,
+  tgToken: string,
+  msg: TgMessage,
+): Promise<AttachmentRequest> {
+  let lastErr: unknown
+  for (let attempt = 1; attempt <= PHOTO_UPLOAD_ATTEMPTS; attempt += 1) {
+    try {
+      return await uploadTgDocumentAttachmentOnce(bot, tgToken, msg)
+    } catch (err: unknown) {
+      lastErr = err
+      logger.warn('[tgChain] document upload failed', {
+        messageId: msg.message_id,
+        attempt,
+        err,
+      })
+      if (attempt < PHOTO_UPLOAD_ATTEMPTS) {
+        await sleep(400 * attempt)
+      }
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('document upload failed')
 }
 
 function scheduleCommentAttach(
@@ -1052,7 +1147,11 @@ function takeReadyAlbumEntries(now: number = Date.now(), tgToken?: string): Buff
 
 function albumExpectedMediaCount(messages: TgMessage[]): number {
   return messages.filter(
-    (m) => Boolean(m.photo?.length) || Boolean(m.video?.file_id) || Boolean(m.document?.file_id),
+    (m) =>
+      Boolean(m.photo?.length) ||
+      Boolean(tgVideoSource(m)) ||
+      Boolean(tgGifAnimation(m)) ||
+      Boolean(m.document?.file_id),
   ).length
 }
 
@@ -1100,7 +1199,9 @@ async function forwardOneTgMessageToMax(
 ): Promise<string | null> {
   const chatId = resolveCanonicalChannelChatId(maxChatId) ?? maxChatId
   const messageText = caption.trim() || '\u00a0'
-  const hasMedia = Boolean(msg.photo?.length || msg.video?.file_id || msg.document?.file_id)
+  const video = tgVideoSource(msg)
+  const gif = tgGifAnimation(msg)
+  const hasMedia = Boolean(msg.photo?.length || video || gif || msg.document?.file_id)
 
   if (msg.photo && msg.photo.length > 0) {
     const largest = msg.photo[msg.photo.length - 1]
@@ -1115,49 +1216,39 @@ async function forwardOneTgMessageToMax(
     )
     return sent.body?.mid ?? null
   }
-  if (msg.video?.file_id) {
-    const url = await getTgFileUrl(tgToken, msg.video.file_id)
-    if (url) {
-      try {
-        const videoBuf = await downloadTgFileBuffer(url)
-        const meta = tgVideoUploadMeta(msg)
-        const videoToken = await uploadBufferToMax(bot, 'video', videoBuf, meta.filename, meta.contentType)
-        await throttleMaxChatSend(chatId)
-        const sent = await maxApi(() =>
-          bot.api.sendMessageToChat(chatId, messageText, {
-            attachments: [{ type: 'video', payload: { token: videoToken } } as AttachmentRequest],
-          }),
-        )
-        return sent.body?.mid ?? null
-      } catch (err: unknown) {
-        logger.warn('[tgChain] video upload failed — sending caption if any', {
-          messageId: msg.message_id,
-          err,
-        })
-      }
-    }
+  if (video) {
+    // Сбой загрузки не подменяется постом из одной подписи: очередь повторит ролик целиком.
+    const att = await uploadTgVideoAttachment(bot, tgToken, video, msg.message_id)
+    await sleep(VIDEO_ATTACH_SETTLE_MS)
+    await throttleMaxChatSend(chatId)
+    const sent = await maxApi(() =>
+      bot.api.sendMessageToChat(chatId, messageText, {
+        attachments: [att],
+      }),
+    )
+    return sent.body?.mid ?? null
+  }
+  if (gif) {
+    const image = await uploadTgPhotoAttachment(bot, tgToken, gif.file_id)
+    await throttleMaxChatSend(chatId)
+    const sent = await maxApi(() =>
+      bot.api.sendMessageToChat(chatId, messageText, {
+        attachments: [image],
+      }),
+    )
+    return sent.body?.mid ?? null
   }
   if (msg.document?.file_id) {
-    const url = await getTgFileUrl(tgToken, msg.document.file_id)
-    if (url) {
-      try {
-        const fileBuf = await downloadTgFileBuffer(url)
-        const meta = tgDocumentUploadMeta(msg)
-        const fileToken = await uploadBufferToMax(bot, 'file', fileBuf, meta.filename, meta.contentType)
-        await throttleMaxChatSend(chatId)
-        const sent = await maxApi(() =>
-          bot.api.sendMessageToChat(chatId, messageText, {
-            attachments: [{ type: 'file', payload: { token: fileToken } } as AttachmentRequest],
-          }),
-        )
-        return sent.body?.mid ?? null
-      } catch (err: unknown) {
-        logger.warn('[tgChain] document upload failed — sending caption if any', {
-          messageId: msg.message_id,
-          err,
-        })
-      }
-    }
+    // Картинка/видео файлом публикуются как image/video. Ошибка загрузки не
+    // превращается в отдельный текстовый пост — очередь повторит сообщение целиком.
+    const att = await uploadTgDocumentAttachment(bot, tgToken, msg)
+    await throttleMaxChatSend(chatId)
+    const sent = await maxApi(() =>
+      bot.api.sendMessageToChat(chatId, messageText, {
+        attachments: [att],
+      }),
+    )
+    return sent.body?.mid ?? null
   }
   // Text-only posts, or media upload failed: still publish caption so the queue does not stall.
   // (Previously `!hasMedia` blocked caption after video/doc failure — log said "sending caption" but returned null.)
@@ -1172,7 +1263,8 @@ async function forwardOneTgMessageToMax(
     // ретраит с эскалацией и в итоге переносит пост в dead-letter с причиной.
     const kinds = [
       msg.photo?.length ? 'photo' : null,
-      msg.video?.file_id ? 'video' : null,
+      video ? 'video' : null,
+      gif ? 'animation' : null,
       msg.document?.file_id ? 'document' : null,
     ]
       .filter(Boolean)
@@ -1272,21 +1364,16 @@ async function uploadAlbumExtraAttachment(
   let lastErr: unknown
   for (let attempt = 1; attempt <= PHOTO_UPLOAD_ATTEMPTS; attempt += 1) {
     try {
-      if (msg.video?.file_id) {
-        const url = await getTgFileUrl(tgToken, msg.video.file_id)
-        if (!url) throw new Error(`no TG video url (${msg.message_id})`)
-        const videoBuf = await downloadTgFileBuffer(url)
-        const meta = tgVideoUploadMeta(msg)
-        const token = await uploadBufferToMax(bot, 'video', videoBuf, meta.filename, meta.contentType)
-        return { type: 'video', payload: { token } } as AttachmentRequest
+      const video = tgVideoSource(msg)
+      if (video) {
+        return uploadTgVideoAttachmentOnce(bot, tgToken, video, msg.message_id)
+      }
+      const gif = tgGifAnimation(msg)
+      if (gif) {
+        return uploadTgPhotoAttachment(bot, tgToken, gif.file_id)
       }
       if (msg.document?.file_id) {
-        const url = await getTgFileUrl(tgToken, msg.document.file_id)
-        if (!url) throw new Error(`no TG document url (${msg.message_id})`)
-        const fileBuf = await downloadTgFileBuffer(url)
-        const meta = tgDocumentUploadMeta(msg)
-        const token = await uploadBufferToMax(bot, 'file', fileBuf, meta.filename, meta.contentType)
-        return { type: 'file', payload: { token } } as AttachmentRequest
+        return uploadTgDocumentAttachmentOnce(bot, tgToken, msg)
       }
       throw new Error(`album extra media missing on message ${msg.message_id}`)
     } catch (err: unknown) {
@@ -1311,7 +1398,7 @@ async function buildAlbumAttachments(
 ): Promise<AttachmentRequest[]> {
   const photoMessages = messages.filter((m) => m.photo && m.photo.length > 0)
   const extraMedia = messages.filter(
-    (m) => !m.photo?.length && (m.video?.file_id || m.document?.file_id),
+    (m) => !m.photo?.length && (tgVideoSource(m) || tgGifAnimation(m) || m.document?.file_id),
   )
   const expected = albumExpectedMediaCount(messages)
   const attachments: AttachmentRequest[] = []
@@ -1354,27 +1441,27 @@ async function buildSingleMessageAttachments(
       return []
     }
   }
-  if (msg.video?.file_id) {
-    const url = await getTgFileUrl(tgToken, msg.video.file_id)
-    if (!url) return []
+  const video = tgVideoSource(msg)
+  if (video) {
     try {
-      const videoBuf = await downloadTgFileBuffer(url)
-      const meta = tgVideoUploadMeta(msg)
-      const token = await uploadBufferToMax(bot, 'video', videoBuf, meta.filename, meta.contentType)
-      return [{ type: 'video', payload: { token } } as AttachmentRequest]
+      return [await uploadTgVideoAttachment(bot, tgToken, video, msg.message_id)]
     } catch (err: unknown) {
       logger.warn('[tgChain] edit/single video skipped', { messageId: msg.message_id, err })
       return []
     }
   }
-  if (msg.document?.file_id) {
-    const url = await getTgFileUrl(tgToken, msg.document.file_id)
-    if (!url) return []
+  const gif = tgGifAnimation(msg)
+  if (gif) {
     try {
-      const fileBuf = await downloadTgFileBuffer(url)
-      const meta = tgDocumentUploadMeta(msg)
-      const token = await uploadBufferToMax(bot, 'file', fileBuf, meta.filename, meta.contentType)
-      return [{ type: 'file', payload: { token } } as AttachmentRequest]
+      return [await uploadTgPhotoAttachment(bot, tgToken, gif.file_id)]
+    } catch (err: unknown) {
+      logger.warn('[tgChain] edit/single animation skipped', { messageId: msg.message_id, err })
+      return []
+    }
+  }
+  if (msg.document?.file_id) {
+    try {
+      return [await uploadTgDocumentAttachment(bot, tgToken, msg)]
     } catch (err: unknown) {
       logger.warn('[tgChain] edit/single document skipped', { messageId: msg.message_id, err })
       return []
@@ -1386,8 +1473,9 @@ async function buildSingleMessageAttachments(
 /**
  * MAX отклоняет сообщение с двумя и более файловыми вложениями
  * (400 «Must be only one file attachment in message»), поэтому альбом
- * разбиваем на несколько сообщений: все картинки вместе, каждое
- * не-графическое вложение (видео/документ) — отдельным сообщением.
+ * разбиваем на несколько сообщений: все картинки вместе (включая фото,
+ * пришедшие из Telegram как document), каждое видео и настоящий файл —
+ * отдельным сообщением.
  */
 export function splitAlbumAttachmentsForMax(attachments: AttachmentRequest[]): AttachmentRequest[][] {
   const images: AttachmentRequest[] = []
@@ -1432,11 +1520,12 @@ async function forwardAlbumToMax(
   let firstMid: string | null = null
   for (let i = 0; i < groups.length; i += 1) {
     const messageText = i === 0 ? (caption.trim() || '\u00a0') : '\u00a0'
-    await sleep(ALBUM_ATTACH_SETTLE_MS)
+    const group = groups[i]!
+    await sleep(group.some((att) => att.type === 'video') ? VIDEO_ATTACH_SETTLE_MS : ALBUM_ATTACH_SETTLE_MS)
     await throttleMaxChatSend(chatId)
     const sent = await maxApi(() =>
       bot.api.sendMessageToChat(chatId, messageText, {
-        attachments: groups[i]!,
+        attachments: group,
       }),
     )
     if (i === 0) {
