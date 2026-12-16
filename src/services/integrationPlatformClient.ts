@@ -1,5 +1,6 @@
 import axios, { type AxiosRequestConfig, type AxiosResponse } from 'axios'
 import FormData from 'form-data'
+import pLimit from 'p-limit'
 
 import { ensureAdminPanelStateLoaded, listTgChainsSync } from '../api/adminPanelState'
 import { logger } from '../utils/logger'
@@ -454,17 +455,21 @@ export async function enrichTelegramChatsWithBotAdmin(
     return chats
   }
 
-  const enriched: PlatformChannelInfo[] = []
-  for (const ch of chats) {
-    const member = await fetchTelegramChatMemberStatus(trimmed, ch.id, botUserId)
-    enriched.push({
-      id: ch.id,
-      title: member.title && member.title.length > ch.title.length ? member.title : ch.title,
-      username: member.username ?? ch.username,
-      type: member.type && member.type !== 'unknown' ? member.type : ch.type,
-      botIsAdmin: ch.botIsAdmin === true || member.botIsAdmin,
-    })
-  }
+  const limit = pLimit(5)
+  const enriched: PlatformChannelInfo[] = await Promise.all(
+    chats.map((ch) =>
+      limit(async () => {
+        const member = await fetchTelegramChatMemberStatus(trimmed, ch.id, botUserId)
+        return {
+          id: ch.id,
+          title: member.title && member.title.length > ch.title.length ? member.title : ch.title,
+          username: member.username ?? ch.username,
+          type: member.type && member.type !== 'unknown' ? member.type : ch.type,
+          botIsAdmin: ch.botIsAdmin === true || member.botIsAdmin,
+        }
+      }),
+    ),
+  )
   return mergePlatformChannels(undefined, enriched)
 }
 

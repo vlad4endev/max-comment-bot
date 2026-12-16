@@ -53,6 +53,7 @@ import { telegramBotUserStore } from '../services/telegramBotUserStore'
 import { verifyTelegramMiniappAuth } from '../services/telegramMiniappAuth'
 import {
   getTelegramChannelAdminsForMiniapp,
+  getTelegramChannelLiveMeta,
   getTelegramMiniappStats,
   listTelegramMiniappChannelsForUser,
   registerTelegramChannelByKeyForMiniappUser,
@@ -60,6 +61,7 @@ import {
   resolveTelegramChannelInviteAccess,
 } from '../services/telegramMiniappService'
 import { telegramChannelRegistry } from '../services/telegramChannelRegistry'
+import { buildTelegramHomeOverview } from '../services/telegramHomeService'
 import { telegramChannelNotifyLinkStore } from '../services/telegramChannelNotifyLinkStore'
 import type { Post } from '../services/postStore'
 import { isPostCommentsClosedInMax, postStore, resolveChannelPostUrl } from '../services/postStore'
@@ -1339,7 +1341,25 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       return
     }
     if (isTelegramMiniappPlatform(req)) {
-      res.json({ supported: false, total: 0, items: [] })
+      try {
+        const overview = await buildTelegramHomeOverview(userId, resolveSinceIso(req.query.since))
+        res.setHeader('Cache-Control', 'private, no-store')
+        res.json({
+          supported: true,
+          platform: 'telegram',
+          total: overview.total,
+          items: overview.bookings.map((b) => ({
+            ...b,
+            channel_title:
+              (b.tg_channel_id ? telegramChannelRegistry.getChannel(b.tg_channel_id)?.title : null) ??
+              channelRegistry.getChannel(b.chat_id)?.title ??
+              null,
+          })),
+        })
+      } catch (err: unknown) {
+        logger.error('GET /api/pending-bookings (telegram) failed', { userId, err })
+        res.status(500).json({ error: 'internal error' })
+      }
       return
     }
     if (disabledAdminStore.isDisabled(userId)) {
@@ -1394,9 +1414,27 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     if (isTelegramMiniappPlatform(req)) {
       try {
         const payload = await listTelegramMiniappChannelsForUser(userId)
+        const sinceIso = resolveSinceIso(req.query.since)
+        const live = req.query.live === '1' || req.query.live === 'true'
+        const [overview, metaList] = await Promise.all([
+          buildTelegramHomeOverview(userId, sinceIso).catch((err: unknown) => {
+            logger.warn('GET /api/channels (telegram): overview failed', { err })
+            return null
+          }),
+          live
+            ? Promise.all(payload.channels.map((c) => getTelegramChannelLiveMeta(c.chat_id)))
+            : Promise.resolve(null),
+        ])
+        res.setHeader('Cache-Control', 'private, no-store')
         res.json({
-          channels: payload.channels,
+          channels: payload.channels.map((c, i) => ({
+            ...c,
+            subscribers: metaList?.[i]?.subscribers ?? c.subscribers,
+            avatar_url: metaList?.[i]?.avatar_url ?? c.avatar_url,
+            ...(overview?.stats.has(c.chat_id) ? { stats: overview.stats.get(c.chat_id) } : {}),
+          })),
           bot_nickname: payload.bot_username.replace(/^@/, ''),
+          stale: payload.stale === true,
         })
       } catch (err: unknown) {
         logger.error('GET /api/channels (telegram) failed', { err })

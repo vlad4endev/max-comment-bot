@@ -17,6 +17,10 @@ export interface PendingBooking {
   timestamp: string
   post_title: string
   post_photo_url: string | null
+  /** Платформа, где оставлена бронь (источник комментария). */
+  source: 'max' | 'telegram'
+  /** Для Telegram-брони: канал-источник поста (если известен). */
+  tg_channel_id: string | null
 }
 
 interface PendingRow {
@@ -30,6 +34,7 @@ interface PendingRow {
   chat_id: number
   post_text: string | null
   post_photo_url: string | null
+  post_data: string
 }
 
 function snippet(text: string, max: number): string {
@@ -56,15 +61,28 @@ function isAnswered(data: Record<string, unknown>): boolean {
   return typeof data.reply === 'object' && data.reply !== null
 }
 
+export interface PendingBookingsOptions {
+  /** Откуда пришла бронь: комментарий в MAX или в Telegram. По умолчанию MAX. */
+  source?: 'max' | 'telegram'
+  /**
+   * Только для Telegram: ID TG-каналов пользователя. Посты, у которых известен канал-источник
+   * вне этого списка, пропускаются (один MAX-канал может быть связан с несколькими TG-каналами).
+   */
+  tgChannelIds?: ReadonlySet<string>
+}
+
 /**
- * Bookings made in MAX (not mirrored from Telegram/VK) since `sinceIso` that no channel admin
- * has answered yet. A booking is the first non-channel comment under a post.
+ * Брони с `since` без ответа админа. Бронь — первый не-канальный комментарий под постом.
+ * `source: 'max'` — оставленные в MAX; `source: 'telegram'` — оставленные в Telegram-обсуждении
+ * (они синхронизируются в MAX-пост и помечаются `answered_in_telegram`/ответом, когда админ ответил).
  */
-export function listPendingMaxBookings(
+export function listPendingBookings(
   channelChatIds: number[],
   sinceIso: string,
+  options: PendingBookingsOptions = {},
   db: Database.Database = getDb(),
 ): PendingBooking[] {
+  const source = options.source ?? 'max'
   const ids = [...new Set(channelChatIds.map((id) => Math.abs(id)))]
   if (ids.length === 0) {
     return []
@@ -73,12 +91,13 @@ export function listPendingMaxBookings(
   const rows = db
     .prepare(
       `SELECT c.comment_id, c.post_id, c.user_id, c.username, c.text, c.timestamp, c.data,
-              p.chat_id AS chat_id, p.text AS post_text, p.photo_url AS post_photo_url
+              p.chat_id AS chat_id, p.text AS post_text, p.photo_url AS post_photo_url,
+              p.data AS post_data
        FROM comments c
        INNER JOIN posts p ON p.post_id = c.post_id
        WHERE ABS(p.chat_id) IN (${placeholders})
          AND c.timestamp >= ?
-         AND COALESCE(c.source, 'max') = 'max'
+         AND COALESCE(c.source, 'max') = ?
          AND COALESCE(json_extract(c.data, '$.posted_as_channel'), 0) != 1
          AND c.comment_id = (
            SELECT c2.comment_id FROM comments c2
@@ -88,12 +107,25 @@ export function listPendingMaxBookings(
        ORDER BY c.timestamp DESC
        LIMIT ${MAX_SCAN_ROWS}`,
     )
-    .all(...ids, sinceIso) as PendingRow[]
+    .all(...ids, sinceIso, source) as PendingRow[]
 
   const out: PendingBooking[] = []
   for (const row of rows) {
     const data = parseData(row.data)
     if (isAnswered(data)) {
+      continue
+    }
+    const postData = parseData(row.post_data)
+    const postTgChannel =
+      typeof postData.tg_channel_id === 'string' && postData.tg_channel_id.trim()
+        ? postData.tg_channel_id.trim()
+        : null
+    if (
+      source === 'telegram' &&
+      options.tgChannelIds &&
+      postTgChannel &&
+      !options.tgChannelIds.has(postTgChannel)
+    ) {
       continue
     }
     const firstLine = (row.post_text ?? '')
@@ -114,9 +146,20 @@ export function listPendingMaxBookings(
       timestamp: row.timestamp,
       post_title: firstLine ? snippet(firstLine, 90) : 'Пост без текста',
       post_photo_url: row.post_photo_url?.trim() || null,
+      source,
+      tg_channel_id: postTgChannel,
     })
   }
   return out
+}
+
+/** Брони, оставленные в MAX (комментарии из Telegram/VK не учитываются). */
+export function listPendingMaxBookings(
+  channelChatIds: number[],
+  sinceIso: string,
+  db: Database.Database = getDb(),
+): PendingBooking[] {
+  return listPendingBookings(channelChatIds, sinceIso, { source: 'max' }, db)
 }
 
 export interface ChannelActivityStats {
