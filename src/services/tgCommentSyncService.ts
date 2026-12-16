@@ -34,6 +34,7 @@ import type { Post } from './postStore'
 import { claimAndPropagateCommentsBooking, isCommentSyncBlockedByBooking } from './commentsBookingService'
 import { recordDeadLetter } from './commentDeadLetterStore'
 import { ensurePostFromChannelMessage } from './channelPostActions'
+import { saveTgPhotoToMiniappUploads } from './telegramCommentMedia'
 import { tryBlockTelegramCommentByAntispam } from './telegramAntispamBotService'
 import { resolveCanonicalChannelChatId } from './resolveChannelChatId'
 import { resolveTelegramBotToken } from './resolveTelegramBotToken'
@@ -414,22 +415,24 @@ export async function handleTgComment(
     }
 
     const text = (message.text || message.caption || '').trim()
-    if (!text) {
-      const hasMedia = Boolean(
-        message.photo?.length || message.video || message.animation || message.document,
-      )
-      if (hasMedia) {
-        // Вложение без подписи в MAX пока не переносится — фиксируем, а не теряем молча.
-        recordDeadLetter({
-          direction: 'tg_to_max',
-          kind: 'skipped',
-          chainId: chain.id,
-          refKey: `${discussionChatId}:${tgCommentId}`,
-          discussionChatId,
-          tgMessageId: tgCommentId,
-          reason: 'комментарий-вложение без текста не переносится в MAX',
-        })
-      }
+    const hasPhoto = Boolean(message.photo?.length)
+    const hasMedia = Boolean(
+      message.photo?.length || message.video || message.animation || message.document,
+    )
+    if (!text && !hasMedia) {
+      return 'skip'
+    }
+    if (!text && !hasPhoto) {
+      // Видео/документ/GIF без подписи в MAX пока не переносится — фиксируем, а не теряем молча.
+      recordDeadLetter({
+        direction: 'tg_to_max',
+        kind: 'skipped',
+        chainId: chain.id,
+        refKey: `${discussionChatId}:${tgCommentId}`,
+        discussionChatId,
+        tgMessageId: tgCommentId,
+        reason: 'комментарий-вложение без текста не переносится в MAX',
+      })
       return 'skip'
     }
 
@@ -471,12 +474,37 @@ export async function handleTgComment(
       discussionChatId,
     )
 
+    // Фото из TG-комментария — в хранилище миниаппа, чтобы комментарий-фото
+    // появился в MAX (раньше переносился только текст). Качаем после резолва
+    // поста, чтобы ретраи «нет маппинга» не дублировали файлы.
+    const photoUrls: string[] = []
+    if (hasPhoto && message.photo?.length) {
+      const largest = message.photo[message.photo.length - 1]!
+      const url = await saveTgPhotoToMiniappUploads(tgToken, largest.file_id)
+      if (url) {
+        photoUrls.push(url)
+      }
+    }
+    if (!text && photoUrls.length === 0) {
+      recordDeadLetter({
+        direction: 'tg_to_max',
+        kind: 'skipped',
+        chainId: chain.id,
+        refKey: `${discussionChatId}:${tgCommentId}`,
+        discussionChatId,
+        tgMessageId: tgCommentId,
+        reason: 'фото комментария не удалось скачать из Telegram',
+      })
+      return 'skip'
+    }
+
     const { comment: saved, created } = commentStore.saveTelegramThreadCommentIfNew(
       {
         post_id: post.post_id,
         user_id: userId,
         username: authorName,
         text,
+        ...(photoUrls.length > 0 ? { photo_urls: photoUrls } : {}),
       },
       tgCommentId,
       discussionChatId,
@@ -527,6 +555,7 @@ export async function handleTgComment(
         channelTitle,
         username: authorName,
         commentText: text,
+        commentPhotoUrls: photoUrls,
         postId: post.post_id,
         messageMid: post.message_mid,
       })

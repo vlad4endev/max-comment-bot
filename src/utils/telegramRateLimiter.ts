@@ -4,6 +4,7 @@
  */
 
 import axios from 'axios'
+import FormData from 'form-data'
 
 import { logger } from './logger'
 import { telegramAxios } from './telegramAxios'
@@ -173,6 +174,8 @@ export type TelegramApiCallContext = {
 
 /**
  * POST к Telegram Bot API с rate limiting, retry при FLOOD_WAIT и классификацией ошибок.
+ * `formData` — multipart-запрос (sendPhoto/sendMediaGroup с локальными файлами);
+ * `payload` тогда используется только для chat_id-контекста логирования.
  */
 export async function callTelegramBotApi<T extends TelegramBotApiResponse>(
   token: string,
@@ -180,6 +183,7 @@ export async function callTelegramBotApi<T extends TelegramBotApiResponse>(
   payload: Record<string, unknown>,
   context: TelegramApiCallContext = { method },
   maxFloodRetries = 3,
+  formData?: FormData,
 ): Promise<T> {
   const url = `https://api.telegram.org/bot${token}/${method}`
   const rawChatId = payload.chat_id ?? context.chatId
@@ -190,7 +194,12 @@ export async function callTelegramBotApi<T extends TelegramBotApiResponse>(
     let data: T
     try {
       data = await enqueueTelegramApiCall(token, async () => {
-        const { data: response } = await telegramAxios.post<T>(url, payload, { timeout: 20_000 })
+        const { data: response } = await telegramAxios.post<T>(url, formData ?? payload, {
+          timeout: formData ? 60_000 : 20_000,
+          ...(formData
+            ? { headers: formData.getHeaders(), maxBodyLength: Infinity, maxContentLength: Infinity }
+            : {}),
+        })
         return response
       })
     } catch (err: unknown) {

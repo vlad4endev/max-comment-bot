@@ -209,3 +209,14 @@ BOT_TOKEN=x ADMIN_CHAT_ID=1 BOT_NICKNAME=b OWNER_USER_ID=1 WEBHOOK_SECRET=abcdef
 
 Тест без сети: `scripts/test-comment-edit-delete.ts` (на копии проекта). Быстрее запускать с
 `TS_NODE_TRANSPILE_ONLY=1`; скрипты завершаются через `process.exit(0)`.
+
+## Регрессия purge/очереди MAX→TG
+
+`scripts/test-comment-purge-album-mapping.ts` (на копии проекта, как остальные БД-тесты) проверяет:
+
+- у альбома один `max_mid` с несколькими строками маппинга (у большинства кадров треда нет) —
+  комментарий с рабочим тредом не списывается purge и не считается «застрявшим»;
+- пост без единого рабочего треда списывается как раньше (сентинел + dead-letter);
+- повтор из dead-letter сбрасывает бэкофф отправки (`comment_sync_backoff`);
+- очередь `listCommentsPendingMaxToTelegramForChat` не зависит от знака `chat_id` (ABS);
+- `markCommentUndeliverable` убирает пустой комментарий из очереди (не крутится вечно).

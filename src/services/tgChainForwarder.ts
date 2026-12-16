@@ -1025,17 +1025,16 @@ async function forwardOneTgMessageToMax(
 
   if (msg.photo && msg.photo.length > 0) {
     const largest = msg.photo[msg.photo.length - 1]
+    // uploadTgPhotoAttachment кидает при неудаче — пост уйдёт в ретрай очереди
+    // и алертит админа, а не опубликуется без фото.
     const image = await uploadTgPhotoAttachment(bot, tgToken, largest.file_id)
-    if (image) {
-      await throttleMaxChatSend(chatId)
-      const sent = await maxApi(() =>
-        bot.api.sendMessageToChat(chatId, messageText, {
-          attachments: [image],
-        }),
-      )
-      return sent.body?.mid ?? null
-    }
-    logger.warn('[tgChain] photo forward skipped: upload failed', { messageId: msg.message_id })
+    await throttleMaxChatSend(chatId)
+    const sent = await maxApi(() =>
+      bot.api.sendMessageToChat(chatId, messageText, {
+        attachments: [image],
+      }),
+    )
+    return sent.body?.mid ?? null
   }
   if (msg.video?.file_id) {
     const url = await getTgFileUrl(tgToken, msg.video.file_id)
@@ -1097,16 +1096,14 @@ async function forwardOneTgMessageToMax(
   return null
 }
 
-/** Загружает одно TG-фото в MAX и возвращает token-based вложение для альбома. */
+/** Загружает одно TG-фото в MAX. Токен обязателен: URL-fallback на api.telegram.org
+ * MAX не скачивает (файл недоступен с серверов MAX и ссылка живёт ~1 час) — фото терялось молча. */
 async function uploadTgPhotoAttachment(
   bot: Bot,
   tgToken: string,
   fileId: string,
-  opts?: { requireToken?: boolean },
-): Promise<ImageAttachmentRequest | null> {
-  const requireToken = opts?.requireToken === true
+): Promise<ImageAttachmentRequest> {
   let lastErr: unknown
-  let lastUrl: string | null = null
   for (let attempt = 1; attempt <= PHOTO_UPLOAD_ATTEMPTS; attempt += 1) {
     const url = await getTgFileUrl(tgToken, fileId)
     if (!url) {
@@ -1120,7 +1117,6 @@ async function uploadTgPhotoAttachment(
       }
       continue
     }
-    lastUrl = url
     try {
       const fileBuf = await downloadTgFileBuffer(url)
       const token = await uploadImageBufferToMax(bot, fileBuf, url)
@@ -1137,17 +1133,7 @@ async function uploadTgPhotoAttachment(
       }
     }
   }
-  if (requireToken) {
-    throw lastErr instanceof Error ? lastErr : new Error('photo upload failed')
-  }
-  if (lastUrl) {
-    logger.warn('[tgChain] binary image upload failed, fallback to url', {
-      fileIdSuffix: fileId.slice(-8),
-      err: lastErr,
-    })
-    return { type: 'image', payload: { url: lastUrl } }
-  }
-  return null
+  throw lastErr instanceof Error ? lastErr : new Error('photo upload failed')
 }
 
 function mergeAlbumImageAttachments(images: ImageAttachmentRequest[]): AttachmentRequest[] {
@@ -1178,12 +1164,7 @@ async function buildAlbumImageAttachments(
           throw new Error(`album photo missing on message ${msg.message_id}`)
         }
         const largest = msg.photo[msg.photo.length - 1]!
-        const att = await uploadTgPhotoAttachment(bot, tgToken, largest.file_id, {
-          requireToken: true,
-        })
-        if (!att) {
-          throw new Error(`album photo upload failed (${msg.message_id})`)
-        }
+        const att = await uploadTgPhotoAttachment(bot, tgToken, largest.file_id)
         const token = tokenFromUnknown(att.payload)
         if (!token) {
           throw new Error(`album photo has no MAX token (${msg.message_id})`)
@@ -1273,8 +1254,15 @@ async function buildSingleMessageAttachments(
 ): Promise<AttachmentRequest[]> {
   if (msg.photo && msg.photo.length > 0) {
     const largest = msg.photo[msg.photo.length - 1]
-    const image = await uploadTgPhotoAttachment(bot, tgToken, largest!.file_id)
-    return image ? [image] : []
+    try {
+      const image = await uploadTgPhotoAttachment(bot, tgToken, largest!.file_id)
+      return [image]
+    } catch (err: unknown) {
+      // Правка не должна терять новый текст из-за сбоя загрузки фото:
+      // применяем правку без вложения, загрузку повторит следующий edited_channel_post.
+      logger.warn('[tgChain] edit/single photo skipped', { messageId: msg.message_id, err })
+      return []
+    }
   }
   if (msg.video?.file_id) {
     const url = await getTgFileUrl(tgToken, msg.video.file_id)

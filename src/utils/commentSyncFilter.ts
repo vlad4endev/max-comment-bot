@@ -477,7 +477,7 @@ export async function shouldSyncTgCommentToMax(params: {
 
   const text = (params.message.text || params.message.caption || '').trim()
   if (
-    !text ||
+    (!text && !params.message.photo?.length) ||
     isMaxAdminReplyInTelegram(text) ||
     isMaxCommentInTelegram(text) ||
     isTelegramCommentMarkedAnsweredInMax(text) ||

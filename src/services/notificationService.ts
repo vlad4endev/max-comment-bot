@@ -1,6 +1,6 @@
 import type { Bot } from '@maxhub/max-bot-api'
 import { Keyboard } from '@maxhub/max-bot-api'
-import type { ChatMember } from '@maxhub/max-bot-api/types'
+import type { ChatMember, ImageAttachmentRequest } from '@maxhub/max-bot-api/types'
 
 import { config } from '../config'
 import { channelNotifyLinkStore } from './channelNotifyLinkStore'
@@ -10,6 +10,7 @@ import { subscriberStore } from './subscriberStore'
 import { buildMiniAppUrl, isMiniAppOpenUrlConfigured, postStore } from './postStore'
 import { resolveCanonicalChannelChatId } from './resolveChannelChatId'
 import { stateManager } from './stateManager'
+import { resolveMiniappUploadPath } from '../utils/miniappUploads'
 import { logger } from '../utils/logger'
 
 export interface AdminNotificationSendResult {
@@ -65,6 +66,32 @@ function loggableApiError(err: unknown): {
     }
   }
   return { error: String(err) }
+}
+
+/**
+ * Фото миниапп-комментария как вложения MAX (до `maxCount`).
+ * Лучше-усилия: недоступный файл или сбой загрузки — просто пропускаем, DM уходит текстом.
+ */
+async function buildMiniappImageAttachments(
+  bot: Bot,
+  photoUrls: string[] | undefined,
+  maxCount = 3,
+): Promise<ImageAttachmentRequest[]> {
+  const urls = Array.isArray(photoUrls) ? photoUrls : []
+  const out: ImageAttachmentRequest[] = []
+  for (const url of urls.slice(0, maxCount)) {
+    const abs = resolveMiniappUploadPath(url)
+    if (!abs) {
+      continue
+    }
+    try {
+      const image = await bot.api.uploadImage({ source: abs })
+      out.push(image.toJson())
+    } catch (err: unknown) {
+      logger.warn('notificationService: image upload for DM failed', { url, err })
+    }
+  }
+  return out
 }
 
 function isChannelAdminOrOwner(member: ChatMember): boolean {
@@ -250,9 +277,11 @@ export async function notifyAdminsNewMiniappComment(
   if (!miniAppReady) {
     logger.warn('notifyAdminsNewMiniappComment: BOT_NICKNAME / MINI_APP_URL not set — sending text without Mini App button')
   }
+  const commentImages = await buildMiniappImageAttachments(bot, input.commentPhotoUrls)
   const extra: SendMessageExtra | undefined = miniAppReady
     ? {
         attachments: [
+          ...commentImages,
           Keyboard.inlineKeyboard([
             [
               Keyboard.button.link(
@@ -268,7 +297,9 @@ export async function notifyAdminsNewMiniappComment(
           ]),
         ],
       }
-    : undefined
+    : commentImages.length > 0
+      ? { attachments: commentImages }
+      : undefined
   const postExcerpt = preview80(input.postText)
   const textPart = input.commentText.trim()
   const photoCount = Array.isArray(input.commentPhotoUrls) ? input.commentPhotoUrls.length : 0
@@ -448,7 +479,10 @@ export async function notifyUserAboutMiniappReply(
     `${replyBody}${photoSuffix}`
 
   try {
-    await bot.api.sendMessageToUser(userId, message, { attachments: [keyboard] })
+    const replyImages = await buildMiniappImageAttachments(bot, input.adminReplyPhotoUrls)
+    await bot.api.sendMessageToUser(userId, message, {
+      attachments: [...replyImages, keyboard],
+    })
     logger.info('notifyUserAboutMiniappReply: delivered', { userId, commentId: input.commentId })
   } catch (err: unknown) {
     const apiErr = loggableApiError(err)

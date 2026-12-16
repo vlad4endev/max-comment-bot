@@ -4,7 +4,10 @@
  * MAX miniapp → TG discussion group: пользовательские комментарии и ответы админа.
  */
 
+import fs from 'node:fs'
+
 import type { Bot } from '@maxhub/max-bot-api'
+import FormData from 'form-data'
 
 import { listTgChainsSync } from '../api/adminPanelState'
 import type { Comment } from './commentStore'
@@ -21,6 +24,7 @@ import { resolveTelegramBotToken } from './resolveTelegramBotToken'
 import { isCommentSynced, markCommentSynced, tgMessageGuardKey } from '../utils/commentSyncGuard'
 import { withSyncLease } from './commentSyncLease'
 import { recordDeadLetter } from './commentDeadLetterStore'
+import { resolveMiniappUploadPath } from '../utils/miniappUploads'
 import {
   MAX_ANSWERED_IN_MAX_MARKER,
   MAX_REPLY_TG_PREFIX,
@@ -211,15 +215,94 @@ function buildMaxCommentTelegramText(comment: Comment): string {
     return stored
   }
   const text = comment.text.trim()
-  const photoFallback = '📷 Фото'
   const name = comment.username.trim() || 'Пользователь'
   if (text) {
     return formatMaxCommentForTelegram(name, text)
   }
   if (Array.isArray(comment.photo_urls) && comment.photo_urls.length > 0) {
-    return formatMaxCommentForTelegram(name, photoFallback)
+    // Фото уйдут во вложении: подпись — просто автор, без устаревшей заглушки «📷 Фото».
+    return formatMaxCommentForTelegram(name, '')
   }
   return ''
+}
+
+/** Локальный путь файла миниапп-фото (`/miniapp/uploads/...`) или null, если не наш файл. */
+function resolveMiniappPhotoPath(photoUrl: string): string | null {
+  return resolveMiniappUploadPath(photoUrl)
+}
+
+/**
+ * Отправляет фото-комментарий из MAX в TG-тред: sendPhoto / sendMediaGroup
+ * c reply на корень треда. Бот-токен обязателен (mtproto send-as медиа не умеет).
+ * @returns id первого доставленного сообщения или null (тогда вызывающий код шлёт текст).
+ */
+async function deliverTelegramThreadPhotos(
+  target: ThreadTarget,
+  photoUrls: string[],
+  caption: string,
+  replyToId: number,
+): Promise<number | null> {
+  const files: string[] = []
+  for (const url of photoUrls) {
+    const abs = resolveMiniappPhotoPath(url)
+    if (abs) {
+      files.push(abs)
+    }
+  }
+  if (files.length === 0) {
+    return null
+  }
+
+  const buildForm = (): { form: FormData; payload: Record<string, unknown> } => {
+    const form = new FormData()
+    const payload: Record<string, unknown> = { chat_id: target.threadChatId }
+    form.append('chat_id', String(target.threadChatId))
+    form.append('reply_to_message_id', String(replyToId))
+    payload.reply_to_message_id = replyToId
+    if (typeof target.threadMsgId === 'number' && target.threadMsgId > 0) {
+      form.append('message_thread_id', String(target.threadMsgId))
+      payload.message_thread_id = target.threadMsgId
+    }
+    if (files.length === 1) {
+      if (caption) {
+        form.append('caption', caption.slice(0, 1024))
+      }
+      form.append('photo', fs.createReadStream(files[0]!))
+      return { form, payload }
+    }
+    const media = files.map((file, index) => {
+      const item: Record<string, unknown> = { type: 'photo', media: `attach://file${index}` }
+      if (index === 0 && caption) {
+        item.caption = caption.slice(0, 1024)
+      }
+      return item
+    })
+    form.append('media', JSON.stringify(media))
+    for (let i = 0; i < files.length; i += 1) {
+      form.append(`file${i}`, fs.createReadStream(files[i]!))
+    }
+    return { form, payload }
+  }
+
+  const method = files.length === 1 ? 'sendPhoto' : 'sendMediaGroup'
+  const { form, payload } = buildForm()
+  const data = await callTelegramBot<{
+    ok: boolean
+    description?: string
+    result?: { message_id?: number } | Array<{ message_id?: number }>
+  }>(target.token, method, payload, { chatId: target.threadChatId, method }, {
+    formData: form,
+    maxFloodRetries: 2,
+  })
+  if (!data.ok) {
+    throw new Error(data.description ?? `Telegram ${method} failed`)
+  }
+  const result = data.result
+  if (Array.isArray(result)) {
+    return result[0]?.message_id ?? null
+  }
+  const messageId = result?.message_id
+  return typeof messageId === 'number' ? messageId : null
 }
 
 function tgPayload(
@@ -242,13 +325,14 @@ async function callTelegramBot<T extends { ok: boolean; description?: string }>(
   method: string,
   payload: Record<string, unknown>,
   logContext: Record<string, unknown>,
+  options?: { formData?: FormData; maxFloodRetries?: number },
 ): Promise<T> {
   const data = await callTelegramBotApi<T>(token, method, payload, {
     method,
     chatId: typeof payload.chat_id === 'number' || typeof payload.chat_id === 'string'
       ? payload.chat_id
       : undefined,
-  })
+  }, options?.maxFloodRetries ?? 3, options?.formData)
   if (!data.ok) {
     const description = data.description ?? ''
     logger.warn(`[telegramThreadReplySync] ${method} failed`, {
@@ -679,7 +763,23 @@ async function syncMaxCommentToTelegramThreadLocked(
   }
 
   const body = buildMaxCommentTelegramText(freshComment)
-  if (!body) {
+  const photoUrls = Array.isArray(freshComment.photo_urls) ? freshComment.photo_urls : []
+  if (!body && photoUrls.length === 0) {
+    // Пустой комментарий нечего отправлять — раньше он вечно крутился в очереди.
+    if (commentStore.markCommentUndeliverable(freshComment.comment_id)) {
+      recordDeadLetter({
+        direction: 'max_to_tg',
+        kind: 'skipped',
+        chainId: target.chainId,
+        refKey: freshComment.comment_id,
+        commentId: freshComment.comment_id,
+        reason: 'пустой комментарий (нет ни текста, ни фото) — нечего отправлять',
+      })
+      logger.warn('[telegramThreadReplySync] wrote off empty MAX comment', {
+        commentId: freshComment.comment_id,
+        chainId: target.chainId,
+      })
+    }
     return
   }
 
@@ -689,13 +789,32 @@ async function syncMaxCommentToTelegramThreadLocked(
   }
 
   try {
-    const delivered = await deliverTelegramThreadMessageWithRetry(
-      post.message_mid,
-      target,
-      body,
-      target.threadMsgId,
-      false,
-    )
+    let delivered: DeliveredThreadMessage | null = null
+    if (photoUrls.length > 0) {
+      // Фото-комментарий: сначала пробуем отправить вложения ботом (send-as медиа не умеет).
+      try {
+        const photoMsgId = await deliverTelegramThreadPhotos(target, photoUrls, body, target.threadMsgId)
+        if (photoMsgId != null) {
+          delivered = { messageId: photoMsgId, chatId: target.threadChatId }
+        }
+      } catch (err: unknown) {
+        const errText = extractTelegramErrorText(err)
+        logger.warn('[telegramThreadReplySync] photo send failed, falling back to text', {
+          commentId: freshComment.comment_id,
+          threadChatId: target.threadChatId,
+          error: errText,
+        })
+      }
+    }
+    if (delivered == null) {
+      delivered = await deliverTelegramThreadMessageWithRetry(
+        post.message_mid,
+        target,
+        body,
+        target.threadMsgId,
+        false,
+      )
+    }
     if (delivered == null) {
       return
     }
@@ -767,7 +886,8 @@ async function syncAdminReplyToTelegramThreadLocked(
   }
 
   const replyText = maxReply.text.trim()
-  if (!replyText) {
+  const replyPhotoUrls = Array.isArray(maxReply.photo_urls) ? maxReply.photo_urls : []
+  if (!replyText && replyPhotoUrls.length === 0) {
     return
   }
 
@@ -867,14 +987,37 @@ async function syncAdminReplyToTelegramThreadLocked(
   let replyToId = mappingThreadMsgId
 
   try {
-    const delivered = await deliverTelegramThreadMessageWithRetry(
-      post.message_mid,
-      target,
-      replyText,
-      replyToId,
-      true,
-      `${MAX_REPLY_TG_PREFIX} ${replyText}`,
-    )
+    let delivered: DeliveredThreadMessage | null = null
+    if (replyPhotoUrls.length > 0) {
+      // Ответ с фото: медиа шлёт бот (send-as peer медиа не умеет).
+      try {
+        const photoMsgId = await deliverTelegramThreadPhotos(
+          target,
+          replyPhotoUrls,
+          `${MAX_REPLY_TG_PREFIX} ${replyText}`.trim(),
+          replyToId,
+        )
+        if (photoMsgId != null) {
+          delivered = { messageId: photoMsgId, chatId: target.threadChatId }
+        }
+      } catch (err: unknown) {
+        logger.warn('[telegramThreadReplySync] admin reply photo send failed, falling back to text', {
+          commentId: freshComment.comment_id,
+          threadChatId: target.threadChatId,
+          error: extractTelegramErrorText(err),
+        })
+      }
+    }
+    if (delivered == null) {
+      delivered = await deliverTelegramThreadMessageWithRetry(
+        post.message_mid,
+        target,
+        replyText,
+        replyToId,
+        true,
+        `${MAX_REPLY_TG_PREFIX} ${replyText}`,
+      )
+    }
     if (delivered == null) {
       return
     }
