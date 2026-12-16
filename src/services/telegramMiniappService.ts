@@ -49,6 +49,7 @@ import {
   cacheGetJson,
   cacheGetOrCompute,
   cacheSetJson,
+  cacheTryAcquireLock,
 } from '../cache/tieredCache'
 
 const TG_API = 'https://api.telegram.org/bot'
@@ -63,6 +64,7 @@ const TG_ADMINS_FETCH_TIMEOUT_MS = 8_000
 const TG_LIVE_META_TTL_SEC = 15 * 60
 const TG_LIVE_META_FAIL_TTL_SEC = 60
 const TG_AVATAR_TTL_SEC = 7 * 24 * 3600
+const TG_RECONCILE_INTERVAL_SEC = 30 * 60
 
 export interface TelegramMiniappChannelWire {
   chat_id: string
@@ -392,11 +394,13 @@ async function maybeRefreshTelegramChannelsCache(
   if (existing) {
     return false
   }
+  let ran = false
   await cacheGetOrCompute('miniapp:tg-discovery:global', TG_DISCOVERY_TTL_SEC, async () => {
+    ran = true
     await refreshTelegramChannelsCache(token, telegramUserId)
     return { at: Date.now() }
   })
-  return true
+  return ran
 }
 
 function isNumericTelegramChatId(raw: string): boolean {
@@ -628,14 +632,20 @@ async function computeTelegramMiniappChannelsForUser(
     })
   }
 
-  // Activation side-effects off the request path (was 2× getChatAdministrators per channel).
+  // Activation side-effects off the request path. Не чаще раза в 30 мин на пару «канал — админ»:
+  // reconcile делает запросы к Telegram, а список каналов пересчитывается каждые пару минут.
   if (toReconcile.length > 0) {
     void Promise.all(
-      toReconcile.map((chatId) =>
-        reconcileTelegramChannelForMiniappUser(chatId, telegramUserId).catch((err: unknown) => {
+      toReconcile.map(async (chatId) => {
+        const due = await cacheTryAcquireLock(
+          `tg-reconcile:${chatId}:${telegramUserId}`,
+          TG_RECONCILE_INTERVAL_SEC,
+        )
+        if (!due) return
+        await reconcileTelegramChannelForMiniappUser(chatId, telegramUserId).catch((err: unknown) => {
           logger.warn('telegram miniapp reconcile failed', { chatId, telegramUserId, err })
-        }),
-      ),
+        })
+      }),
     )
   }
 
@@ -786,6 +796,8 @@ async function fetchTelegramChannelLiveMeta(
 }
 
 /** Подписчики и аватар канала: тяжёлые вызовы Bot API, поэтому кэш 15 мин и отдельный запрос с клиента. */
+const liveMetaInFlight = new Map<string, Promise<TelegramChannelLiveMeta>>()
+
 export async function getTelegramChannelLiveMeta(chatId: string): Promise<TelegramChannelLiveMeta> {
   const empty: TelegramChannelLiveMeta = { subscribers: null, avatar_url: null }
   const token = resolveTelegramBotToken()
@@ -797,18 +809,29 @@ export async function getTelegramChannelLiveMeta(chatId: string): Promise<Telegr
   if (cached) {
     return cached
   }
-  try {
-    const meta = await fetchTelegramChannelLiveMeta(token, chatId)
-    await cacheSetJson(key, meta, TG_LIVE_META_TTL_SEC)
-    return meta
-  } catch (err: unknown) {
-    logger.warn('telegram miniapp: live meta failed', {
-      chatId,
-      err: err instanceof Error ? err.message : String(err),
-    })
-    await cacheSetJson(key, empty, TG_LIVE_META_FAIL_TTL_SEC)
-    return empty
+  // Один канал смотрят десятки админов сразу: без общего запроса каждый качал бы аватар заново.
+  const running = liveMetaInFlight.get(chatId)
+  if (running) {
+    return running
   }
+  const task = (async (): Promise<TelegramChannelLiveMeta> => {
+    try {
+      const meta = await fetchTelegramChannelLiveMeta(token, chatId)
+      await cacheSetJson(key, meta, TG_LIVE_META_TTL_SEC)
+      return meta
+    } catch (err: unknown) {
+      logger.warn('telegram miniapp: live meta failed', {
+        chatId,
+        err: err instanceof Error ? err.message : String(err),
+      })
+      await cacheSetJson(key, empty, TG_LIVE_META_FAIL_TTL_SEC)
+      return empty
+    } finally {
+      liveMetaInFlight.delete(chatId)
+    }
+  })()
+  liveMetaInFlight.set(chatId, task)
+  return task
 }
 
 export async function getTelegramMiniappStats(telegramUserId: number): Promise<{

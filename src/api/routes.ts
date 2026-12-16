@@ -22,6 +22,7 @@ import {
   parseManagerUrlInput,
 } from '../services/channelSettingsStore'
 import { channelAdminPermissionStore } from '../services/channelAdminPermissionStore'
+import pLimit from 'p-limit'
 import { disabledAdminStore } from '../services/disabledAdminStore'
 import {
   resolveCanonicalChannelChatId,
@@ -35,7 +36,7 @@ import { subscriberStore } from '../services/subscriberStore'
 import { clientContactStore } from '../services/clientContactStore'
 import { buildClientCardActivity } from '../services/clientCardService'
 import {
-  channelActivityStats,
+  channelActivityStatsBatch,
   listPendingBookings,
   resolveSinceIso,
 } from '../services/homeOverviewService'
@@ -141,7 +142,7 @@ import {
   listSupplementalTelegramAdminsForMaxChannel,
   resolvePrimaryTelegramChannelChatIdForMax,
 } from '../services/maxChannelTelegramAdminInvite'
-import { cacheGetOrCompute } from '../cache/tieredCache'
+import { cacheGetJson, cacheGetOrCompute, cacheSetJson } from '../cache/tieredCache'
 import { logger } from '../utils/logger'
 import { recordUserIncident } from '../services/userIncidentStore'
 
@@ -260,6 +261,9 @@ function parsePhotoUrls(value: unknown): string[] {
   }
   return [...new Set(out)].slice(0, 10)
 }
+
+/** Брони на главном экране: общий снимок переиспользуется между админами (см. listPendingBookings). */
+const PENDING_SNAPSHOT_TTL_MS = 3_000
 
 function isTelegramMiniappPlatform(req: express.Request): boolean {
   const fromHeader = parseHeaderString(req.headers['x-miniapp-platform'])
@@ -497,26 +501,83 @@ async function listChannelAdminsForMiniApp(bot: Bot, chatId: number): Promise<Ch
   return members.filter(isChannelAdminOrOwnerMember).sort((a, b) => a.user_id - b.user_id)
 }
 
-async function listChannelChatIdsWhereUserIsAdmin(bot: Bot, userId: number): Promise<number[]> {
+interface MaxAdminScan {
+  ids: number[]
+  /** Сколько каналов не удалось проверить из-за ошибки MAX API. */
+  failed: number
+}
+
+/** Общий лимит параллельных запросов членства к MAX API на весь процесс (а не на пользователя). */
+const maxAdminLookupLimit = pLimit(12)
+
+async function scanChannelsWhereUserIsAdmin(
+  bot: Bot,
+  userId: number,
+  previous: number[],
+): Promise<MaxAdminScan> {
+  if (disabledAdminStore.isDisabled(userId)) {
+    return { ids: [], failed: 0 }
+  }
   const registered = channelRegistry
     .getAllChannels()
     .filter((c) => c.type === 'channel')
     .map((c) => c.chat_id)
+  let failed = 0
   const flags = await Promise.all(
-    registered.map(async (chatId) =>
-      (await isUserChannelAdmin(bot, chatId, userId)) ? chatId : null,
+    registered.map((chatId) =>
+      maxAdminLookupLimit(async () => {
+        try {
+          const { members } = await bot.api.getChatMembers(chatId, { user_ids: [userId] })
+          const m = members[0]
+          return m !== undefined && isChannelAdminOrOwnerMember(m) ? chatId : null
+        } catch (err: unknown) {
+          failed += 1
+          logger.warn('miniapp: admin lookup failed', { chatId, userId, err: String(err) })
+          // Сбой API — не «не админ»: берём прошлое известное значение для этого канала.
+          return previous.includes(chatId) ? chatId : null
+        }
+      }),
     ),
   )
-  return flags.filter((x): x is number => x !== null).sort((a, b) => a - b)
+  return { ids: flags.filter((x): x is number => x !== null).sort((a, b) => a - b), failed }
 }
 
 const MINIAPP_ADMIN_CHANNELS_TTL_SEC = 120
+const MINIAPP_ADMIN_CHANNELS_PARTIAL_TTL_SEC = 15
+const MINIAPP_ADMIN_CHANNELS_STALE_TTL_SEC = 24 * 3600
 const MINIAPP_CHANNEL_BRANDING_TTL_SEC = 300
 
+const maxAdminScanInFlight = new Map<number, Promise<number[]>>()
+
 async function listChannelChatIdsWhereUserIsAdminCached(bot: Bot, userId: number): Promise<number[]> {
-  return cacheGetOrCompute(`miniapp:admin-channels:${userId}`, MINIAPP_ADMIN_CHANNELS_TTL_SEC, () =>
-    listChannelChatIdsWhereUserIsAdmin(bot, userId),
-  )
+  const key = `miniapp:admin-channels:${userId}`
+  const cached = await cacheGetJson<number[]>(key)
+  if (cached) {
+    return cached
+  }
+  const running = maxAdminScanInFlight.get(userId)
+  if (running) {
+    return running
+  }
+  const task = (async () => {
+    try {
+      const staleKey = `miniapp:admin-channels-stale:${userId}`
+      const previous = (await cacheGetJson<number[]>(staleKey)) ?? []
+      const scan = await scanChannelsWhereUserIsAdmin(bot, userId, previous)
+      if (scan.failed === 0) {
+        await cacheSetJson(staleKey, scan.ids, MINIAPP_ADMIN_CHANNELS_STALE_TTL_SEC)
+        await cacheSetJson(key, scan.ids, MINIAPP_ADMIN_CHANNELS_TTL_SEC)
+      } else {
+        // Частичный результат кэшируем ненадолго, чтобы быстро перепроверить.
+        await cacheSetJson(key, scan.ids, MINIAPP_ADMIN_CHANNELS_PARTIAL_TTL_SEC)
+      }
+      return scan.ids
+    } finally {
+      maxAdminScanInFlight.delete(userId)
+    }
+  })()
+  maxAdminScanInFlight.set(userId, task)
+  return task
 }
 
 function userHasAnyComment(userId: number): boolean {
@@ -1370,7 +1431,9 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     }
     try {
       const adminChannelIds = await listChannelChatIdsWhereUserIsAdminCached(deps.bot, userId)
-      const all = listPendingBookings(adminChannelIds, resolveSinceIso(req.query.since))
+      const all = listPendingBookings(adminChannelIds, resolveSinceIso(req.query.since), {
+        cacheTtlMs: PENDING_SNAPSHOT_TTL_MS,
+      })
       const items = all.slice(0, 100)
       const bySource = { max: 0, telegram: 0 }
       for (const b of all) {
@@ -1455,10 +1518,11 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       const live = req.query.live === '1' || req.query.live === 'true'
       const sinceIso = resolveSinceIso(req.query.since)
       const pendingByChat = new Map<number, number>()
-      for (const b of listPendingBookings(adminChannelIds, sinceIso)) {
+      for (const b of listPendingBookings(adminChannelIds, sinceIso, { cacheTtlMs: PENDING_SNAPSHOT_TTL_MS })) {
         const key = Math.abs(b.chat_id)
         pendingByChat.set(key, (pendingByChat.get(key) ?? 0) + 1)
       }
+      const statsByChat = channelActivityStatsBatch(adminChannelIds, sinceIso, pendingByChat)
       const channels = await Promise.all(
         adminChannelIds.map(async (chatId) => {
           const reg = channelRegistry.getChannel(chatId)
@@ -1493,7 +1557,7 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
             status: pending ? ('pending' as const) : ('active' as const),
             is_owner: access.owner,
             can_manage_admins: access.canManageAdmins,
-            stats: channelActivityStats(chatId, sinceIso, pendingByChat.get(Math.abs(chatId)) ?? 0),
+            stats: statsByChat.get(Math.abs(chatId)),
           }
         }),
       )

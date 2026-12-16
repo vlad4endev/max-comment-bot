@@ -380,17 +380,39 @@ export function mergePlatformChannels(
   })
 }
 
+/** id бота по токену не меняется — кэшируем в памяти, чтобы не звать getMe на каждый запрос мини-аппа. */
+const telegramBotIdByToken = new Map<string, number>()
+const telegramBotIdInFlight = new Map<string, Promise<number | null>>()
+
 export async function getTelegramBotUserId(token: string): Promise<number | null> {
-  try {
-    const { data } = await httpGet<{
-      ok: boolean
-      result?: { id?: number }
-    }>(`${TG_API}/bot${token}/getMe`, { timeout: 15_000 })
-    const id = data.result?.id
-    return typeof id === 'number' ? id : null
-  } catch {
-    return null
+  const known = telegramBotIdByToken.get(token)
+  if (known !== undefined) {
+    return known
   }
+  const running = telegramBotIdInFlight.get(token)
+  if (running) {
+    return running
+  }
+  const task = (async (): Promise<number | null> => {
+    try {
+      const { data } = await httpGet<{
+        ok: boolean
+        result?: { id?: number }
+      }>(`${TG_API}/bot${token}/getMe`, { timeout: 15_000 })
+      const id = data.result?.id
+      if (typeof id === 'number') {
+        telegramBotIdByToken.set(token, id)
+        return id
+      }
+      return null
+    } catch {
+      return null
+    } finally {
+      telegramBotIdInFlight.delete(token)
+    }
+  })()
+  telegramBotIdInFlight.set(token, task)
+  return task
 }
 
 async function fetchTelegramChatMemberStatus(

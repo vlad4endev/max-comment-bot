@@ -8,7 +8,7 @@
 
 import { ensureAdminPanelStateLoaded, listTgChainsSync } from '../api/adminPanelState'
 import {
-  channelActivityStats,
+  channelActivityStatsBatch,
   listPendingBookings,
   type BookingSource,
   type ChannelActivityStats,
@@ -18,6 +18,7 @@ import { integrationsStore } from './integrationsStore'
 import { listTelegramMiniappChannelsForUser } from './telegramMiniappService'
 
 const MAX_ITEMS = 100
+const PENDING_SNAPSHOT_TTL_MS = 3_000
 
 /** TG-канал → MAX-чаты, куда он пересылается (по связкам и интеграциям). */
 export async function resolveTelegramChannelLinks(
@@ -77,6 +78,7 @@ export async function buildTelegramHomeOverview(
 
   const all = listPendingBookings([...maxToTg.keys()], sinceIso, {
     tgChannelIds: tgIds,
+    cacheTtlMs: PENDING_SNAPSHOT_TTL_MS,
   }).map((b) => {
     if (b.tg_channel_id) return b
     const candidates = maxToTg.get(Math.abs(b.chat_id)) ?? []
@@ -89,11 +91,13 @@ export async function buildTelegramHomeOverview(
     pendingByTg.set(b.tg_channel_id, (pendingByTg.get(b.tg_channel_id) ?? 0) + 1)
   }
 
+  const statsByMaxChat = channelActivityStatsBatch([...maxToTg.keys()], sinceIso)
   const stats = new Map<string, ChannelActivityStats>()
   for (const ch of channels) {
     const sum: ChannelActivityStats = { posts: 0, comments: 0, comments_today: 0, pending_today: 0 }
     for (const maxId of links.get(ch.chat_id) ?? []) {
-      const part = channelActivityStats(maxId, sinceIso, 0)
+      const part = statsByMaxChat.get(Math.abs(maxId))
+      if (!part) continue
       sum.posts += part.posts
       sum.comments += part.comments
       sum.comments_today += part.comments_today

@@ -85,6 +85,13 @@ export async function cacheSetJson(key: string, value: unknown, ttlSec: number):
   }
 }
 
+const computeInFlight = new Map<string, Promise<unknown>>()
+
+/**
+ * Значение из кэша или `compute()`. Одновременные вызовы с одним ключом делят один `compute()`,
+ * иначе при старте мини-аппа (3–4 параллельных запроса одного пользователя) тяжёлый расчёт
+ * выполнялся бы столько же раз.
+ */
 export async function cacheGetOrCompute<T>(
   key: string,
   ttlSec: number,
@@ -94,9 +101,21 @@ export async function cacheGetOrCompute<T>(
   if (cached !== null) {
     return cached
   }
-  const value = await compute()
-  await cacheSetJson(key, value, ttlSec)
-  return value
+  const running = computeInFlight.get(key)
+  if (running) {
+    return running as Promise<T>
+  }
+  const task = (async () => {
+    try {
+      const value = await compute()
+      await cacheSetJson(key, value, ttlSec)
+      return value
+    } finally {
+      computeInFlight.delete(key)
+    }
+  })()
+  computeInFlight.set(key, task)
+  return task
 }
 
 /**
