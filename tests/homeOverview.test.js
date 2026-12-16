@@ -6,7 +6,7 @@ const Database = require('better-sqlite3');
 
 const {
   listPendingBookings,
-  channelActivityStats,
+  channelActivityStatsBatch,
   resolveSinceIso,
 } = require('../dist/services/homeOverviewService.js');
 
@@ -64,12 +64,19 @@ test('channels are filtered by id and an empty list yields nothing', () => {
   assert.deepEqual(maxOnly([], TODAY, db), []);
 });
 
-test('channel stats count posts, comments and today comments', () => {
-  const stats = channelActivityStats(-100, TODAY, 1, makeDb());
-  assert.equal(stats.posts, 5);
-  assert.equal(stats.comments, 8);
-  assert.equal(stats.comments_today, 7);
-  assert.equal(stats.pending_today, 1);
+test('channel stats count posts, comments and today comments (batch, sign-agnostic)', () => {
+  const db = makeDb();
+  const stats = channelActivityStatsBatch([-100, -200], TODAY, new Map([[100, 1]]), db);
+  const a = stats.get(100);
+  assert.equal(a.posts, 5);
+  assert.equal(a.comments, 8);
+  assert.equal(a.comments_today, 7);
+  assert.equal(a.pending_today, 1);
+  assert.equal(stats.get(200).posts, 1);
+  assert.equal(stats.get(200).comments, 1);
+  assert.equal(stats.get(200).pending_today, 0);
+  assert.equal(channelActivityStatsBatch([], TODAY, new Map(), db).size, 0);
+  assert.equal(channelActivityStatsBatch([-999], TODAY, new Map(), db).get(999).posts, 0);
 });
 
 test('resolveSinceIso clamps the client-provided midnight', () => {
@@ -138,4 +145,30 @@ test('both platforms: first comment of each post, tagged with its platform and l
   assert.equal(byId.c3.max_post_url, 'https://max.ru/c/3');
   assert.equal(byId.c3.message_mid, 'mid3');
   assert.equal(byId.c1.tg_comment_id, null);
+});
+
+test('snapshot cache is reused within the ttl and bypassed by default', () => {
+  const db = makeDb();
+  const opts = { sources: ['max'], cacheTtlMs: 60_000 };
+  const first = listPendingBookings([-100], TODAY, opts, db).map((b) => b.comment_id);
+  assert.deepEqual(first, ['c1']);
+  db.prepare("INSERT INTO posts (post_id, chat_id, text, photo_url) VALUES ('pn', -100, 'Новый', NULL)").run();
+  db.prepare(
+    "INSERT INTO comments (comment_id, post_id, user_id, username, text, timestamp, data, source) VALUES ('cn', 'pn', 70, 'Новая', 'Беру', '2026-03-10T14:00:00.000Z', '{}', 'max')",
+  ).run();
+  assert.deepEqual(listPendingBookings([-100], TODAY, opts, db).map((b) => b.comment_id), ['c1']);
+  assert.deepEqual(
+    listPendingBookings([-100], TODAY, { sources: ['max'] }, db).map((b) => b.comment_id).sort(),
+    ['c1', 'cn'],
+  );
+});
+
+test('malformed json in comment or post data does not break the list', () => {
+  const db = makeDb();
+  db.prepare("INSERT INTO posts (post_id, chat_id, text, photo_url, data) VALUES ('pb', -100, NULL, NULL, 'not json')").run();
+  db.prepare(
+    "INSERT INTO comments (comment_id, post_id, user_id, username, text, timestamp, data, source) VALUES ('cb', 'pb', 71, 'Битый', 'Беру', '2026-03-10T15:00:00.000Z', '{oops', 'max')",
+  ).run();
+  const list = listPendingBookings([-100], TODAY, { sources: ['max'] }, db);
+  assert.ok(list.some((b) => b.comment_id === 'cb' && b.post_title === 'Пост без текста'));
 });

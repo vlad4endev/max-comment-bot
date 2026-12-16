@@ -83,28 +83,28 @@ export interface PendingBookingsOptions {
    * пропускаются (один MAX-канал может быть связан с несколькими TG-каналами).
    */
   tgChannelIds?: ReadonlySet<string>
+  /**
+   * Сколько миллисекунд можно переиспользовать общий снимок броней за период. better-sqlite3
+   * синхронный: без снимка каждый запрос каждого админа блокирует event loop заново.
+   */
+  cacheTtlMs?: number
 }
 
-/**
- * Брони с `since` без ответа админа. Бронь — первый не-канальный комментарий под постом;
- * платформа брони — платформа этого комментария (MAX или Telegram). Брони ВКонтакте не учитываются.
- * Ответ из любой платформы (ответ в MAX или в TG-обсуждении) снимает бронь.
- */
-export function listPendingBookings(
-  channelChatIds: number[],
+/** Верхняя граница общего снимка: защита памяти при аномальном потоке комментариев. */
+const GLOBAL_SCAN_LIMIT = 20_000
+
+interface PendingSnapshot {
+  at: number
+  items: PendingBooking[]
+}
+
+const snapshotsByDb = new WeakMap<Database.Database, Map<string, PendingSnapshot>>()
+
+function scanPendingSnapshot(
   sinceIso: string,
-  options: PendingBookingsOptions = {},
-  db: Database.Database = getDb(),
+  sources: readonly BookingSource[],
+  db: Database.Database,
 ): PendingBooking[] {
-  const sources = [...new Set(options.sources ?? (['max', 'telegram'] as const))]
-  if (sources.length === 0) {
-    return []
-  }
-  const ids = [...new Set(channelChatIds.map((id) => Math.abs(id)))]
-  if (ids.length === 0) {
-    return []
-  }
-  const placeholders = ids.map(() => '?').join(', ')
   const sourcePlaceholders = sources.map(() => '?').join(', ')
   const rows = db
     .prepare(
@@ -115,19 +115,18 @@ export function listPendingBookings(
               COALESCE(c.source, 'max') AS source
        FROM comments c
        INNER JOIN posts p ON p.post_id = c.post_id
-       WHERE ABS(p.chat_id) IN (${placeholders})
-         AND c.timestamp >= ?
+       WHERE c.timestamp >= ?
          AND COALESCE(c.source, 'max') IN (${sourcePlaceholders})
-         AND COALESCE(json_extract(c.data, '$.posted_as_channel'), 0) != 1
+         AND CASE WHEN json_valid(c.data) THEN COALESCE(json_extract(c.data, '$.posted_as_channel'), 0) ELSE 0 END != 1
          AND c.comment_id = (
            SELECT c2.comment_id FROM comments c2
            WHERE c2.post_id = c.post_id
-             AND COALESCE(json_extract(c2.data, '$.posted_as_channel'), 0) != 1
+             AND CASE WHEN json_valid(c2.data) THEN COALESCE(json_extract(c2.data, '$.posted_as_channel'), 0) ELSE 0 END != 1
            ORDER BY c2.timestamp ASC, c2.rowid ASC LIMIT 1)
        ORDER BY c.timestamp DESC
-       LIMIT ${MAX_SCAN_ROWS}`,
+       LIMIT ${GLOBAL_SCAN_LIMIT}`,
     )
-    .all(...ids, sinceIso, ...sources) as PendingRow[]
+    .all(sinceIso, ...sources) as PendingRow[]
 
   const out: PendingBooking[] = []
   for (const row of rows) {
@@ -140,9 +139,6 @@ export function listPendingBookings(
       typeof postData.tg_channel_id === 'string' && postData.tg_channel_id.trim()
         ? postData.tg_channel_id.trim()
         : null
-    if (options.tgChannelIds && postTgChannel && !options.tgChannelIds.has(postTgChannel)) {
-      continue
-    }
     const source: BookingSource = row.source === 'telegram' ? 'telegram' : 'max'
     const tgPostMsgId =
       typeof postData.tg_msg_id === 'number' && postData.tg_msg_id > 0 ? postData.tg_msg_id : null
@@ -180,6 +176,68 @@ export function listPendingBookings(
   return out
 }
 
+function getPendingSnapshot(
+  sinceIso: string,
+  sources: readonly BookingSource[],
+  ttlMs: number,
+  db: Database.Database,
+): PendingBooking[] {
+  if (ttlMs <= 0) {
+    return scanPendingSnapshot(sinceIso, sources, db)
+  }
+  let perDb = snapshotsByDb.get(db)
+  if (!perDb) {
+    perDb = new Map()
+    snapshotsByDb.set(db, perDb)
+  }
+  const key = `${sinceIso}|${[...sources].sort().join(',')}`
+  const now = Date.now()
+  const hit = perDb.get(key)
+  if (hit && now - hit.at < ttlMs) {
+    return hit.items
+  }
+  const items = scanPendingSnapshot(sinceIso, sources, db)
+  if (perDb.size > 50) {
+    for (const [k, v] of perDb) {
+      if (now - v.at >= ttlMs) perDb.delete(k)
+    }
+    if (perDb.size > 50) perDb.clear()
+  }
+  perDb.set(key, { at: now, items })
+  return items
+}
+
+/**
+ * Брони с `since` без ответа админа. Бронь — первый не-канальный комментарий под постом;
+ * платформа брони — платформа этого комментария (MAX или Telegram). Брони ВКонтакте не учитываются.
+ * Ответ из любой платформы (ответ в MAX или в TG-обсуждении) снимает бронь.
+ *
+ * Общий снимок за период считается один раз (и кэшируется на `cacheTtlMs`), а каналы конкретного
+ * пользователя выбираются из него в памяти — стоимость не растёт с числом одновременных админов.
+ */
+export function listPendingBookings(
+  channelChatIds: number[],
+  sinceIso: string,
+  options: PendingBookingsOptions = {},
+  db: Database.Database = getDb(),
+): PendingBooking[] {
+  const sources = [...new Set(options.sources ?? (['max', 'telegram'] as const))]
+  const ids = new Set(channelChatIds.map((id) => Math.abs(id)))
+  if (sources.length === 0 || ids.size === 0) {
+    return []
+  }
+  const snapshot = getPendingSnapshot(sinceIso, sources, options.cacheTtlMs ?? 0, db)
+  const out: PendingBooking[] = []
+  for (const b of snapshot) {
+    if (!ids.has(Math.abs(b.chat_id))) continue
+    if (options.tgChannelIds && b.tg_channel_id && !options.tgChannelIds.has(b.tg_channel_id)) {
+      continue
+    }
+    out.push(b)
+  }
+  return out
+}
+
 export interface ChannelActivityStats {
   posts: number
   comments: number
@@ -187,31 +245,49 @@ export interface ChannelActivityStats {
   pending_today: number
 }
 
-/** Counters shown on the owner's channel cards. */
-export function channelActivityStats(
-  channelChatId: number,
+/**
+ * Счётчики карточек каналов одним проходом по индексам (`chat_id IN (…)` вместо `ABS(chat_id)`,
+ * который заставлял сканировать все посты и комментарии на каждый канал).
+ */
+export function channelActivityStatsBatch(
+  channelChatIds: readonly number[],
   sinceIso: string,
-  pendingToday: number,
+  pendingByChat: ReadonlyMap<number, number> = new Map(),
   db: Database.Database = getDb(),
-): ChannelActivityStats {
-  const abs = Math.abs(channelChatId)
+): Map<number, ChannelActivityStats> {
+  const absIds = [...new Set(channelChatIds.map((id) => Math.abs(id)))]
+  const result = new Map<number, ChannelActivityStats>()
+  for (const id of absIds) {
+    result.set(id, { posts: 0, comments: 0, comments_today: 0, pending_today: pendingByChat.get(id) ?? 0 })
+  }
+  if (absIds.length === 0) {
+    return result
+  }
+  const params = [...absIds, ...absIds.map((id) => -id)]
+  const placeholders = params.map(() => '?').join(', ')
   const posts = db
-    .prepare('SELECT COUNT(*) AS n FROM posts WHERE ABS(chat_id) = ?')
-    .get(abs) as { n: number }
+    .prepare(`SELECT chat_id, COUNT(*) AS n FROM posts WHERE chat_id IN (${placeholders}) GROUP BY chat_id`)
+    .all(...params) as Array<{ chat_id: number; n: number }>
+  for (const row of posts) {
+    const st = result.get(Math.abs(row.chat_id))
+    if (st) st.posts += Number(row.n) || 0
+  }
   const comments = db
     .prepare(
-      `SELECT COUNT(*) AS n,
+      `SELECT p.chat_id AS chat_id, COUNT(*) AS n,
               SUM(CASE WHEN c.timestamp >= ? THEN 1 ELSE 0 END) AS today
-       FROM comments c INNER JOIN posts p ON p.post_id = c.post_id
-       WHERE ABS(p.chat_id) = ?`,
+       FROM posts p INNER JOIN comments c ON c.post_id = p.post_id
+       WHERE p.chat_id IN (${placeholders})
+       GROUP BY p.chat_id`,
     )
-    .get(sinceIso, abs) as { n: number; today: number | null }
-  return {
-    posts: Number(posts.n) || 0,
-    comments: Number(comments.n) || 0,
-    comments_today: Number(comments.today) || 0,
-    pending_today: pendingToday,
+    .all(sinceIso, ...params) as Array<{ chat_id: number; n: number; today: number | null }>
+  for (const row of comments) {
+    const st = result.get(Math.abs(row.chat_id))
+    if (!st) continue
+    st.comments += Number(row.n) || 0
+    st.comments_today += Number(row.today) || 0
   }
+  return result
 }
 
 /** Start of "today" sent by the client (its local midnight); sanity-clamped to the last 36 hours. */

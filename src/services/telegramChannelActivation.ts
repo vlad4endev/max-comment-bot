@@ -22,6 +22,7 @@ import {
   restoreTgChainsForTelegramChannelAdminRestored,
 } from './telegramTgChainLifecycle'
 import { config } from '../config'
+import { dedupeInFlight } from '../utils/inflight'
 import { logger } from '../utils/logger'
 import { buildTelegramOpenPanelButton } from '../utils/telegramMiniAppUrl'
 
@@ -79,23 +80,29 @@ async function getBotTelegramUserId(token: string): Promise<number | null> {
   if (cachedBotUserId != null) {
     return cachedBotUserId
   }
-  try {
-    const { data } = await axios.get<{ ok: boolean; result?: { id?: number } }>(
-      `${TG_API}${token}/getMe`,
-      { timeout: 10_000 },
-    )
-    const id = data.result?.id
-    if (typeof id === 'number' && Number.isInteger(id) && id > 0) {
-      cachedBotUserId = id
-      return id
+  return dedupeInFlight('tg-bot-user-id', async () => {
+    try {
+      const { data } = await axios.get<{ ok: boolean; result?: { id?: number } }>(
+        `${TG_API}${token}/getMe`,
+        { timeout: 10_000 },
+      )
+      const id = data.result?.id
+      if (typeof id === 'number' && Number.isInteger(id) && id > 0) {
+        cachedBotUserId = id
+        return id
+      }
+    } catch (err: unknown) {
+      logger.warn('getBotTelegramUserId: getMe failed', { err })
     }
-  } catch (err: unknown) {
-    logger.warn('getBotTelegramUserId: getMe failed', { err })
-  }
-  return null
+    return null
+  })
 }
 
 async function isBotTelegramChannelAdmin(token: string, channelChatId: string): Promise<boolean> {
+  return dedupeInFlight(`tg-bot-admin:${channelChatId}`, () => fetchIsBotTelegramChannelAdmin(token, channelChatId))
+}
+
+async function fetchIsBotTelegramChannelAdmin(token: string, channelChatId: string): Promise<boolean> {
   const botId = await getBotTelegramUserId(token)
   if (botId == null) {
     return false
