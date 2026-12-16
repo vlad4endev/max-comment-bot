@@ -591,22 +591,47 @@
       padding: 10px;
     }
     .ch-admins-toggle {
-      width: 30px;
-      height: 30px;
-      border-radius: 8px;
-      background: transparent;
-      border: 1px solid var(--border);
-      color: var(--text-muted);
-      font-size: 11px;
-      cursor: pointer;
       display: flex;
       align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-      padding: 0;
-      transition: transform 0.15s ease;
+      gap: 8px;
+      width: calc(100% - 20px);
+      margin: 0 10px 10px;
+      padding: 9px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--accent-border);
+      background: var(--accent-bg);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
     }
-    .channel-block.expanded .ch-admins-toggle { transform: rotate(180deg); }
+    .ch-admins-toggle:active { transform: scale(0.99); }
+    .ch-admins-toggle .ic { width: 16px; height: 16px; }
+    .ch-admins-toggle-ic { display: inline-flex; color: var(--accent); }
+    .ch-admins-toggle-text { flex: 0 1 auto; }
+    .ch-admins-count {
+      min-width: 20px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--bg-secondary);
+      font-size: 12px;
+      text-align: center;
+    }
+    .ch-admins-count:empty { display: none; }
+    .ch-admins-toggle-add {
+      margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--accent);
+      font-size: 12.5px;
+    }
+    .ch-admins-toggle-add .ic { width: 14px; height: 14px; }
+    .ch-admins-toggle-chev { display: inline-flex; color: var(--muted); transition: transform 0.15s ease; }
+    .channel-block.expanded .ch-admins-toggle-chev { transform: rotate(90deg); }
+    .channel-block.expanded .ch-admins-toggle-add { display: none; }
+    .channel-block.expanded .ch-admins-toggle-chev { margin-left: auto; }
     .channel-admins-panel {
       display: none;
       padding: 0 10px 10px;
@@ -937,24 +962,60 @@
     .btn-invite,
     .btn-invite-tg {
       width: 100%;
-      margin-top: 10px;
-      padding: 10px;
-      border-radius: 10px;
-      border: 1px dashed var(--accent-border);
-      background: transparent;
-      color: var(--accent-strong);
-      font-size: 13px;
+      margin-top: 8px;
+      padding: 11px 10px;
+      min-height: 42px;
+      border-radius: 12px;
+      border: 0;
+      background: var(--accent);
+      color: var(--text-on-accent);
+      font-size: 13.5px;
       font-weight: 600;
       cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 6px;
+      gap: 8px;
+      box-shadow: 0 4px 12px var(--shadow-accent);
     }
+    .btn-invite .ic,
+    .btn-invite-tg .ic { width: 16px; height: 16px; }
     .btn-invite-tg {
-      border-color: rgba(42, 171, 238, 0.45);
-      color: #2aabee;
+      background: #2aabee;
+      box-shadow: 0 4px 12px rgba(42, 171, 238, 0.3);
+      color: #fff;
     }
+    .admins-list-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 10px 0 4px;
+    }
+    .admins-invite {
+      margin-top: 10px;
+      padding: 12px;
+      border-radius: 12px;
+      background: var(--accent-bg);
+      border: 1px solid var(--accent-border);
+    }
+    .admins-invite-title {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .admins-invite-title .ic { width: 16px; height: 16px; color: var(--accent); }
+    .admins-invite-steps {
+      margin: 8px 0 2px;
+      padding-left: 18px;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+    .admins-invite-hint { font-size: 11.5px; color: var(--muted); margin-top: 8px; line-height: 1.4; }
     .admin-row-controls {
       display: flex;
       align-items: center;

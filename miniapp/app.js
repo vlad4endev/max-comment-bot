@@ -1285,30 +1285,44 @@
           .join('')
         var inviteBtnMax =
           inviteAttr !== ''
-            ? '<button type="button" class="btn-invite">Ссылка для MAX</button>'
+            ? '<button type="button" class="btn-invite">' + miniIcon('copy') + 'Скопировать ссылку для MAX</button>'
             : ''
         var inviteBtnTg =
           inviteTgAttr !== ''
-            ? '<button type="button" class="btn-invite-tg">Ссылка для Telegram</button>'
+            ? '<button type="button" class="btn-invite-tg">' + miniIcon('plane') + 'Скопировать ссылку для Telegram</button>'
             : ''
-        var inviteHint =
-          inviteTgAttr !== ''
-            ? '<div style="font-size:11px;color:var(--muted);margin:8px 0 4px;">Админы только в Telegram — вторая ссылка.</div>'
-            : ''
+        var inviteBlock =
+          inviteAttr !== '' || inviteTgAttr !== ''
+            ? '<div class="admins-invite">' +
+              '<div class="admins-invite-title">' + miniIcon('plus') + 'Добавить администратора</div>' +
+              '<ol class="admins-invite-steps">' +
+              '<li>Скопируйте ссылку-приглашение</li>' +
+              '<li>Отправьте её человеку в личные сообщения</li>' +
+              '<li>Он откроет ссылку и подтвердит — и сразу появится в списке</li>' +
+              '</ol>' +
+              inviteBtnMax +
+              inviteBtnTg +
+              (inviteTgAttr !== ''
+                ? '<div class="admins-invite-hint">Ссылка для Telegram нужна тем, кто не пользуется MAX.</div>'
+                : '') +
+              '</div>'
+            : '<div class="admins-invite"><div class="admins-invite-hint">Ссылка-приглашение пока недоступна. Попробуйте обновить экран.</div></div>'
+        var adminCount = (data.admins || []).length
         var bodyRows =
           rows !== ''
             ? rows
-            : '<div style="font-size:12px;color:var(--muted);padding:4px 0;">Нет администраторов в ответе API.</div>'
+            : '<div style="font-size:12px;color:var(--muted);padding:4px 0;">Пока нет администраторов.</div>'
         panelEl.innerHTML =
           '<div class="admins-card" role="article"' +
           (inviteAttr !== '' ? ' data-invite-url="' + inviteAttr + '"' : '') +
           (inviteTgAttr !== '' ? ' data-invite-url-telegram="' + inviteTgAttr + '"' : '') +
           '>' +
+          '<div class="admins-list-title">Администраторы канала · ' + adminCount + '</div>' +
           bodyRows +
-          inviteHint +
-          inviteBtnMax +
-          inviteBtnTg +
+          inviteBlock +
           '</div>'
+        var countEl = panelEl.closest('.channel-block') && panelEl.closest('.channel-block').querySelector('.ch-admins-count')
+        if (countEl) countEl.textContent = String(adminCount)
         panelEl.dataset.adminsLoaded = '1'
       }
 
@@ -1737,10 +1751,16 @@
             '" title="' +
             (ch.status === 'pending' ? 'Ожидает прав бота' : 'Активен') +
             '"></span>' +
-            '<button type="button" class="ch-admins-toggle" aria-expanded="false" aria-label="Администраторы канала">▼</button>' +
             gearBtn +
             '</div>' +
             metrics +
+            '<button type="button" class="ch-admins-toggle" aria-expanded="false">' +
+            '<span class="ch-admins-toggle-ic">' + miniIcon('users') + '</span>' +
+            '<span class="ch-admins-toggle-text">Администраторы</span>' +
+            '<span class="ch-admins-count"></span>' +
+            '<span class="ch-admins-toggle-add">' + miniIcon('plus') + 'Добавить</span>' +
+            '<span class="ch-admins-toggle-chev">' + miniIcon('chevronRight') + '</span>' +
+            '</button>' +
             '<div class="channel-admins-panel" data-admins-loaded="0"></div>' +
             '</div>'
           list.insertAdjacentHTML('beforeend', row)
