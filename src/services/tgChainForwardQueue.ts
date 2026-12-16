@@ -77,6 +77,33 @@ export function retryDelayMs(attempts: number): number {
   return Math.min(1_000 * 2 ** (exp - 1), MAX_RETRY_DELAY_MS)
 }
 
+/**
+ * Эскалация задержки переноса ПОСТОВ. Без неё зависший пост долбил MAX
+ * каждые 30 секунд вечно (в проде — 60k+ попыток). Теперь:
+ * 1–5 — экспоненциально (секунды), 6–19 — минута, 20–59 — 15 минут,
+ * 60+ — час, после FORWARD_QUEUE_GIVE_UP_ATTEMPTS — dead-letter.
+ */
+export const FORWARD_QUEUE_SLOW_RETRY_AFTER_ATTEMPTS = 6
+export const FORWARD_QUEUE_VERY_SLOW_RETRY_AFTER_ATTEMPTS = 20
+export const FORWARD_QUEUE_QUARANTINE_AFTER_ATTEMPTS = 60
+export const FORWARD_QUEUE_GIVE_UP_ATTEMPTS = 80
+const FORWARD_QUEUE_SLOW_RETRY_MS = 60_000
+const FORWARD_QUEUE_VERY_SLOW_RETRY_MS = 15 * 60_000
+const FORWARD_QUEUE_QUARANTINE_RETRY_MS = 60 * 60_000
+
+export function forwardRetryDelayMs(attempts: number): number {
+  if (attempts >= FORWARD_QUEUE_QUARANTINE_AFTER_ATTEMPTS) {
+    return FORWARD_QUEUE_QUARANTINE_RETRY_MS
+  }
+  if (attempts >= FORWARD_QUEUE_VERY_SLOW_RETRY_AFTER_ATTEMPTS) {
+    return FORWARD_QUEUE_VERY_SLOW_RETRY_MS
+  }
+  if (attempts >= FORWARD_QUEUE_SLOW_RETRY_AFTER_ATTEMPTS) {
+    return FORWARD_QUEUE_SLOW_RETRY_MS
+  }
+  return retryDelayMs(attempts)
+}
+
 export function mergeForwardQueueMessages(
   existing: TgMessage[],
   incoming: TgMessage[],
@@ -146,7 +173,7 @@ export function bumpForwardQueueRetry(jobKey: string, err: unknown): number {
        SET attempts = ?, next_retry_at = ?, last_error = ?
        WHERE job_key = ?`,
     )
-    .run(attempts, Date.now() + retryDelayMs(attempts), lastError, jobKey)
+    .run(attempts, Date.now() + forwardRetryDelayMs(attempts), lastError, jobKey)
   return attempts
 }
 

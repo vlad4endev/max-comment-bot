@@ -51,6 +51,7 @@ import {
   bumpForwardQueueRetry,
   COMMENT_MAPPING_GIVE_UP_ATTEMPTS,
   commentMappingRetryDelayMs,
+  FORWARD_QUEUE_GIVE_UP_ATTEMPTS,
   shouldLogCommentMappingRetry,
   deleteCommentInboundJob,
   deleteForwardQueueJob,
@@ -292,6 +293,7 @@ function scheduleForwardJob(
             },
           )
         }
+        giveUpForwardJob(chain, jobKey, toProcess, tgToken, lastError, attempts)
       }
     } catch (err: unknown) {
       leftover = []
@@ -323,6 +325,7 @@ function scheduleForwardJob(
           },
         )
       }
+      giveUpForwardJob(chain, jobKey, messages, tgToken, lastError, attempts)
     } finally {
       inFlightForwardKeys.delete(jobKey)
     }
@@ -331,6 +334,54 @@ function scheduleForwardJob(
       scheduleForwardJob(chain, leftover, tgToken, jobKey)
     }
   })
+}
+
+/**
+ * Пост не перенести и после FORWARD_QUEUE_GIVE_UP_ATTEMPTS попыток (в проде
+ * зависшие джобы крутились по 60k раз). Убираем из очереди, сохраняем исходные
+ * сообщения в dead-letter — повторить можно из админки.
+ */
+function giveUpForwardJob(
+  chain: TgChainRecord,
+  jobKey: string,
+  messages: TgMessage[],
+  tgToken: string,
+  lastError: string,
+  attempts: number,
+): boolean {
+  if (attempts < FORWARD_QUEUE_GIVE_UP_ATTEMPTS) {
+    return false
+  }
+  recordDeadLetter({
+    direction: 'tg_to_max',
+    kind: 'dead',
+    chainId: chain.id,
+    refKey: jobKey,
+    tgMessageId: messages[0]?.message_id ?? null,
+    reason: `пост не перенесён за ${attempts} попыток — ${lastError}`,
+    attempts,
+    lastError,
+    payload: JSON.stringify({ forwardJob: { tgToken, messages } }),
+  })
+  deleteForwardQueueJob(jobKey)
+  void sendAdminAlert(
+    `forward_dead:${jobKey}`,
+    `Пост канала «${chainTitle(chain)}» после ${attempts} попыток перенесён в dead-letter: ${lastError}`,
+    {
+      chainId: chain.id,
+      jobKey,
+      messageIds: messages.map((m) => m.message_id),
+      error: lastError,
+      hint: 'Повторите перенос из админки: Комментарии → dead-letter → повторить',
+    },
+  )
+  logger.error('[tgChain] forward job moved to dead-letter after repeated failures', {
+    chainId: chain.id,
+    jobKey,
+    attempts,
+    lastError,
+  })
+  return true
 }
 
 function enqueueCommentWork(queueKey: string, chainId: string, work: () => Promise<void>): void {
@@ -1086,12 +1137,19 @@ async function forwardOneTgMessageToMax(
     return sent.body?.mid ?? null
   }
   if (hasMedia) {
-    logger.warn('[tgChain] media forward failed and caption empty — nothing to publish', {
-      messageId: msg.message_id,
-      hasPhoto: Boolean(msg.photo?.length),
-      hasVideo: Boolean(msg.video?.file_id),
-      hasDocument: Boolean(msg.document?.file_id),
-    })
+    // Раньше здесь был return null → «MAX publish incomplete» и вечный ретрай
+    // без текста ошибки (60k+ попыток). Теперь понятная ошибка: очередь
+    // ретраит с эскалацией и в итоге переносит пост в dead-letter с причиной.
+    const kinds = [
+      msg.photo?.length ? 'photo' : null,
+      msg.video?.file_id ? 'video' : null,
+      msg.document?.file_id ? 'document' : null,
+    ]
+      .filter(Boolean)
+      .join('+')
+    throw new Error(
+      `медиа (${kinds}) не загрузилось в MAX, текста нет — нечего публиковать (message_id ${msg.message_id})`,
+    )
   }
   return null
 }
@@ -1291,7 +1349,34 @@ async function buildSingleMessageAttachments(
   return []
 }
 
-/** Альбом TG → один пост MAX (все фото в одном сообщении, как в Telegram). */
+/**
+ * MAX отклоняет сообщение с двумя и более файловыми вложениями
+ * (400 «Must be only one file attachment in message»), поэтому альбом
+ * разбиваем на несколько сообщений: все картинки вместе, каждое
+ * не-графическое вложение (видео/документ) — отдельным сообщением.
+ */
+export function splitAlbumAttachmentsForMax(attachments: AttachmentRequest[]): AttachmentRequest[][] {
+  const images: AttachmentRequest[] = []
+  const others: AttachmentRequest[] = []
+  for (const att of attachments) {
+    if (att.type === 'image') {
+      images.push(att)
+    } else {
+      others.push(att)
+    }
+  }
+  const groups: AttachmentRequest[][] = []
+  if (images.length > 0) {
+    groups.push(images)
+  }
+  for (const att of others) {
+    groups.push([att])
+  }
+  return groups
+}
+
+/** Альбом TG → пост(ы) MAX: все фото в одном сообщении, как в Telegram;
+ * видео/документы — отдельными сообщениями (MAX не принимает 2+ файла в одном). */
 async function forwardAlbumToMax(
   bot: Bot,
   messages: TgMessage[],
@@ -1300,7 +1385,6 @@ async function forwardAlbumToMax(
   caption: string,
 ): Promise<string | null> {
   const chatId = resolveCanonicalChannelChatId(maxChatId) ?? maxChatId
-  const messageText = caption.trim() || '\u00a0'
   const attachments = await buildAlbumAttachments(bot, messages, tgToken)
   const expected = albumExpectedMediaCount(messages)
 
@@ -1310,14 +1394,22 @@ async function forwardAlbumToMax(
     )
   }
 
-  await sleep(ALBUM_ATTACH_SETTLE_MS)
-  await throttleMaxChatSend(chatId)
-  const sent = await maxApi(() =>
-    bot.api.sendMessageToChat(chatId, messageText, {
-      attachments,
-    }),
-  )
-  return sent.body?.mid ?? null
+  const groups = splitAlbumAttachmentsForMax(attachments)
+  let firstMid: string | null = null
+  for (let i = 0; i < groups.length; i += 1) {
+    const messageText = i === 0 ? (caption.trim() || '\u00a0') : '\u00a0'
+    await sleep(ALBUM_ATTACH_SETTLE_MS)
+    await throttleMaxChatSend(chatId)
+    const sent = await maxApi(() =>
+      bot.api.sendMessageToChat(chatId, messageText, {
+        attachments: groups[i]!,
+      }),
+    )
+    if (i === 0) {
+      firstMid = sent.body?.mid ?? null
+    }
+  }
+  return firstMid
 }
 
 function parseBufferedTgPayload(payload: string | null): TgMessage | null {
@@ -1432,8 +1524,20 @@ async function processEditedChainMessage(
       if (attachments.length === 0 && caption.trim() === '') {
         return
       }
-      await editMaxMessageFromTelegram(bot, maxMid, caption, attachments)
-      syncStoredPostAfterEdit(chain.max_chat_id, maxMid, caption, attachments)
+      // Правка через editMessage меняет одно сообщение: в него входит только
+      // первая группа вложений (MAX не принимает 2+ файла в одном сообщении).
+      const groups = splitAlbumAttachmentsForMax(attachments)
+      if (groups.length > 1) {
+        logger.warn('[tgChain] edited album: extra media groups stay in separate messages', {
+          chainId: chain.id,
+          tgMessageId: msg.message_id,
+          maxMessageMid: maxMid,
+          groups: groups.length,
+        })
+      }
+      const editAttachments = groups[0] ?? []
+      await editMaxMessageFromTelegram(bot, maxMid, caption, editAttachments)
+      syncStoredPostAfterEdit(chain.max_chat_id, maxMid, caption, editAttachments)
       logger.info('[tgChain] edited album synced', {
         chainId: chain.id,
         tgMessageId: msg.message_id,

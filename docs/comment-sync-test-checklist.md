@@ -220,3 +220,15 @@ BOT_TOKEN=x ADMIN_CHAT_ID=1 BOT_NICKNAME=b OWNER_USER_ID=1 WEBHOOK_SECRET=abcdef
 - повтор из dead-letter сбрасывает бэкофф отправки (`comment_sync_backoff`);
 - очередь `listCommentsPendingMaxToTelegramForChat` не зависит от знака `chat_id` (ABS);
 - `markCommentUndeliverable` убирает пустой комментарий из очереди (не крутится вечно).
+
+## Регрессия переноса постов TG→MAX
+
+`scripts/test-forward-album-retry.ts` (на копии проекта) проверяет:
+
+- альбом с 2+ файловыми вложениями делится на несколько сообщений MAX
+  (MAX отвечает 400 «Must be only one file attachment in message», из-за этого
+  в проде посты зависали в бесконечном ретрае);
+- задержка ретраев постов эскалируется: 6+ попыток — минута, 20+ — 15 минут,
+  60+ — час (раньше — 30 секунд вечно, 60k+ попыток);
+- после 80 попыток пост уходит в dead-letter, и «повторить» из админки
+  возвращает его в очередь постов (не комментариев).

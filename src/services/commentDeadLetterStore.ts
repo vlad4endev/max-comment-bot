@@ -10,7 +10,12 @@
 import { getDb } from '../db/database'
 import { sendAdminAlert } from '../utils/alertService'
 import { logger } from '../utils/logger'
-import { upsertCommentInboundJob, parseInboundCommentMessage } from './tgChainForwardQueue'
+import {
+  parseForwardQueueMessages,
+  parseInboundCommentMessage,
+  upsertCommentInboundJob,
+  upsertForwardQueueJob,
+} from './tgChainForwardQueue'
 import { clearSendFailure, commentSendRetryKey } from './commentSyncBackoff'
 
 export type DeadLetterDirection = 'tg_to_max' | 'max_to_tg'
@@ -146,7 +151,33 @@ export function resolveDeadLetter(id: number): boolean {
   return Number(result.changes) > 0
 }
 
-/** Ставит комментарий на повторный перенос. `true` — поставлен, `false` — нечего повторять. */
+/** Payload поста, зависшего в dead-letter: `{ forwardJob: { tgToken, messages } }`. */
+function parseDeadLetterForwardJob(payload: string | null): {
+  tgToken: string
+  messages: NonNullable<ReturnType<typeof parseForwardQueueMessages>>
+} | null {
+  if (!payload) {
+    return null
+  }
+  try {
+    const parsed = JSON.parse(payload) as {
+      forwardJob?: { tgToken?: unknown; messages?: unknown }
+    }
+    const job = parsed?.forwardJob
+    if (!job || typeof job.tgToken !== 'string' || !Array.isArray(job.messages)) {
+      return null
+    }
+    const messages = parseForwardQueueMessages(JSON.stringify(job.messages))
+    if (messages.length === 0) {
+      return null
+    }
+    return { tgToken: job.tgToken, messages }
+  } catch {
+    return null
+  }
+}
+
+/** Ставит комментарий/пост на повторный перенос. `true` — поставлен, `false` — нечего повторять. */
 export function retryDeadLetter(id: number): boolean {
   const row = getDb()
     .prepare('SELECT * FROM comment_sync_dead_letter WHERE id = ? AND resolved_at IS NULL')
@@ -156,6 +187,18 @@ export function retryDeadLetter(id: number): boolean {
   }
 
   if (row.direction === 'tg_to_max') {
+    // Зависший ПОСТ: возвращаем в очередь переноса постов с нулевым счётчиком попыток.
+    const forwardJob = parseDeadLetterForwardJob(row.payload)
+    if (forwardJob) {
+      upsertForwardQueueJob({
+        jobKey: row.ref_key,
+        chainId: row.chain_id,
+        tgToken: forwardJob.tgToken,
+        messages: forwardJob.messages,
+        nextRetryAt: Date.now(),
+      })
+      return resolveDeadLetter(id)
+    }
     const message = row.payload ? parseInboundCommentMessage(row.payload) : null
     if (!message || row.discussion_chat_id == null) {
       return false
