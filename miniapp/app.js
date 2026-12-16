@@ -2,6 +2,57 @@
     window.__miniappAppJsLoaded = true
     window.__tgScriptPromise = null
 
+    /* Единый набор линейных иконок (стиль Lucide, 24px). Эмодзи в интерфейсе не используем. */
+    var MINI_ICONS = {
+      send: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
+      image: '<rect width="18" height="18" x="3" y="3" rx="4"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+      x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+      reply: '<path d="M9 17 4 12l5-5"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>',
+      lock: '<rect width="18" height="11" x="3" y="11" rx="3"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+      chevronRight: '<path d="m9 18 6-6-6-6"/>',
+      chevronLeft: '<path d="m15 18-6-6 6-6"/>',
+      message: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+      messages: '<path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/>',
+      bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+      bellRing: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M22 8c0-2.3-.8-4.3-2-6"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/><path d="M4 2C2.8 3.7 2 5.7 2 8"/>',
+      checkCircle: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+      xCircle: '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>',
+      badgeCheck: '<path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path d="m9 12 2 2 4-4"/>',
+      check: '<path d="M20 6 9 17l-5-5"/>',
+      sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+      moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+      sparkles: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>',
+      sliders: '<path d="M21 4h-7"/><path d="M10 4H3"/><path d="M21 12h-9"/><path d="M8 12H3"/><path d="M21 20h-5"/><path d="M12 20H3"/><path d="M14 2v4"/><path d="M8 10v4"/><path d="M16 18v4"/>',
+      mail: '<rect width="20" height="16" x="2" y="4" rx="3"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+      clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+      plane: '<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>',
+      arrowLeft: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+      search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+      link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+      plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+      users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'
+    }
+
+    function miniIcon(name, cls) {
+      return (
+        '<svg class="ic' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+        'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+        (MINI_ICONS[name] || '') +
+        '</svg>'
+      )
+    }
+
+    function hydrateIcons(root) {
+      var nodes = (root || document).querySelectorAll('[data-icon]')
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i]
+        if (el.getAttribute('data-icon-ready') === '1') continue
+        el.innerHTML = miniIcon(el.getAttribute('data-icon'))
+        el.setAttribute('data-icon-ready', '1')
+      }
+    }
+    hydrateIcons(document)
+
     function loadTelegramWebAppScript() {
       if (window.Telegram && window.Telegram.WebApp) {
         return Promise.resolve(window.Telegram.WebApp)
@@ -692,16 +743,16 @@
       if (pref !== 'auto' && pref !== 'light' && pref !== 'dark') pref = 'auto'
 
       var themeMap = {
-        auto: { icon: '✨', label: 'Авто' },
-        light: { icon: '☀️', label: 'Светлая' },
-        dark: { icon: '🌙', label: 'Тёмная' },
+        auto: { icon: 'sparkles', label: 'Авто' },
+        light: { icon: 'sun', label: 'Светлая' },
+        dark: { icon: 'moon', label: 'Тёмная' },
       }
       var config = themeMap[pref] || themeMap.auto
       var iconEl = document.getElementById('themeIcon')
       var labelEl = document.getElementById('themeLabel')
       var toggleEl = document.getElementById('themeToggle')
 
-      if (iconEl) iconEl.textContent = config.icon
+      if (iconEl) iconEl.innerHTML = miniIcon(config.icon)
       if (labelEl) labelEl.textContent = config.label
       if (toggleEl) {
         toggleEl.dataset.theme = pref
@@ -781,7 +832,8 @@
           if (wh) wh.value = data.work_hours || ''
           if (ws && data.is_open !== undefined) {
             ws.style.display = 'block'
-            ws.textContent = data.is_open ? '🟢 Сейчас открыто' : '🔴 Сейчас закрыто'
+            ws.className = 'settings-work-status ' + (data.is_open ? 'is-open' : 'is-closed')
+            ws.innerHTML = '<span class="status-dot" aria-hidden="true"></span>' + (data.is_open ? 'Сейчас открыто' : 'Сейчас закрыто')
           }
         })
         .catch(function () {})
@@ -923,17 +975,16 @@
         })
         .then(function (x) {
           if (x.ok && !(x.data && x.data.error)) {
-            if (status) status.textContent = '✅ Сохранено!'
+            if (status) status.innerHTML = miniIcon('checkCircle') + ' Сохранено'
             setTimeout(closeChannelSettings, 1200)
           } else if (status) {
-            status.textContent =
-              '❌ ' + formatUserError((x.data && x.data.error) || '', 'Не удалось сохранить настройки')
+            status.textContent = formatUserError((x.data && x.data.error) || '', 'Не удалось сохранить настройки')
             status.style.color = 'var(--danger)'
           }
         })
         .catch(function () {
           if (status) {
-            status.textContent = '❌ Ошибка сети'
+            status.textContent = 'Ошибка сети'
             status.style.color = 'var(--danger)'
           }
         })
@@ -1171,7 +1222,7 @@
             var tgOnly = a.admin_platform === 'telegram' && !a.max_user_id
             var peerBadge =
               a.peer_platform === 'telegram' || tgOnly
-                ? '<span class="admin-peer-badge admin-peer-badge--tg" title="Telegram" aria-label="Telegram">✈</span>'
+                ? '<span class="admin-peer-badge admin-peer-badge--tg" title="Telegram" aria-label="Telegram">' + miniIcon('plane') + '</span>'
                 : a.peer_platform === 'max'
                   ? '<span class="admin-peer-badge admin-peer-badge--max" title="MAX привязан" aria-label="MAX">M</span>'
                   : ''
@@ -1645,7 +1696,7 @@
               'onclick="openChannelSettings(' +
               JSON.stringify(ch.chat_id) +
               ')" ' +
-              'aria-label="Настройки канала">⚙️</button>'
+              'aria-label="Настройки канала">' + miniIcon('sliders') + '</button>'
           var row =
             '<div class="channel-block" data-channel-id="' +
             esc(String(ch.chat_id)) +
@@ -1923,7 +1974,7 @@
               var st = lnk.active ? 'active' : 'pending'
               var meta =
                 (lnk.forward_posts ? 'посты' : '') +
-                (lnk.add_comments_button !== false ? ' · 💬' : '') +
+                (lnk.add_comments_button !== false ? ' · кнопка «Комментарии»' : '') +
                 ' · сегодня ' +
                 String(lnk.forwarded_today || 0)
               host.insertAdjacentHTML(
@@ -2071,7 +2122,7 @@
           if (status.max_linked) {
             var mxName = status.max_account && status.max_account.name ? status.max_account.name : 'MAX'
             row.innerHTML =
-              '<span class="account-pair-status"><span aria-hidden="true">✓</span> MAX привязан · ' +
+              '<span class="account-pair-status">' + miniIcon('checkCircle') + ' MAX привязан · ' +
               esc(mxName) +
               '</span>'
             return
@@ -2090,7 +2141,7 @@
               ? status.telegram_account.name
               : 'Telegram'
           row.innerHTML =
-            '<span class="account-pair-status"><span aria-hidden="true">✓</span> Telegram привязан · ' +
+            '<span class="account-pair-status">' + miniIcon('checkCircle') + ' Telegram привязан · ' +
             esc(tgName) +
             '</span>'
           return
@@ -2099,7 +2150,7 @@
         btnTg.type = 'button'
         btnTg.className = 'btn-pair-peer btn-pair-peer--tg'
         btnTg.id = 'btnPairTelegramAccount'
-        btnTg.innerHTML = '<span aria-hidden="true">✈</span> Связать Telegram'
+        btnTg.innerHTML = miniIcon('plane') + ' Связать Telegram'
         row.appendChild(btnTg)
       }
 
@@ -2386,7 +2437,7 @@
                 return
               }
               if (data.status === 'pending') {
-                preview.textContent = '✓ MAX: «' + (data.max_title || 'канал') + '»'
+                preview.textContent = 'MAX: «' + (data.max_title || 'канал') + '»'
               } else if (data.status === 'awaiting_max_confirm') {
                 preview.textContent = 'Код уже использован — ждёт кнопку в боте MAX'
               } else if (data.status === 'completed') {
@@ -2471,7 +2522,7 @@
           var url = inTelegram ? 'https://t.me/' + nick : 'https://max.ru/' + nick;
           if (gateBtnEl) {
             gateBtnEl.href = url;
-            gateBtnEl.textContent = inTelegram ? '💬 Открыть бота в Telegram' : '💬 Написать боту';
+            gateBtnEl.innerHTML = miniIcon('message') + '<span>' + (inTelegram ? 'Открыть бота в Telegram' : 'Написать боту') + '</span>';
           }
         })
         .catch(function () {
@@ -2867,7 +2918,7 @@
         feedEl.innerHTML =
           '<div class="post-missing-card">' +
           '<img class="post-missing-illustration" src="/miniapp/assets/post-missing-max.png" alt="Грустный MAX ищет пост" />' +
-          '<div class="post-missing-emoji">🕵️‍♂️</div>' +
+          
           '<div class="post-missing-title">Упс, что я не найду данный пост, эх опять этот МАКС.</div>' +
           '<div class="post-missing-text">Нажмите «Обновить», и я попробую вернуть кнопку именно для этого поста. Без общей паники и системных страшилок.</div>' +
           '<button type="button" class="post-missing-refresh" id="postRecoveryRefreshBtn">Обновить</button>' +
@@ -2939,7 +2990,7 @@
           '<div class="arc-stat"><span class="arc-num">∞</span><span class="arc-lbl">новых постов</span></div>' +
           '<div class="arc-stat"><span class="arc-num">0</span><span class="arc-lbl">шансов вернуть</span></div>' +
           '</div>' +
-          '<button type="button" class="arc-btn" id="archivedBackBtn">← Вернуться назад</button>' +
+          '<button type="button" class="arc-btn" id="archivedBackBtn">' + miniIcon('arrowLeft') + ' Вернуться назад</button>' +
           '</div>';
         document.body.appendChild(el);
         var backBtn = document.getElementById('archivedBackBtn');
@@ -3051,7 +3102,7 @@
         if (!inputEl) return;
         inputEl.style.height = 'auto';
         var next = Math.min(inputEl.scrollHeight, COMPOSER_INPUT_MAX_HEIGHT);
-        inputEl.style.height = Math.max(40, next) + 'px';
+        inputEl.style.height = Math.max(44, next) + 'px';
         inputEl.style.overflowY = inputEl.scrollHeight > COMPOSER_INPUT_MAX_HEIGHT ? 'auto' : 'hidden';
       }
 
@@ -3333,7 +3384,7 @@
               '" />' +
               '<button type="button" data-remove-photo="' +
               idx +
-              '" aria-label="Удалить фото">×</button>' +
+              '" aria-label="Удалить фото">' + miniIcon('x') + '</button>' +
               '</div>'
             );
           })
@@ -3444,9 +3495,82 @@
 
       resizeComposerInput();
 
+      function pluralRu(n, one, few, many) {
+        var m10 = n % 10;
+        var m100 = n % 100;
+        if (m10 === 1 && m100 !== 11) return one;
+        if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+        return many;
+      }
+
       function updateBadgeFromCount(n) {
         var v = typeof n === 'number' && n >= 0 ? n : knownIds.size;
-        countBadgeEl.textContent = 'Комментарии: ' + String(v);
+        countBadgeEl.textContent =
+          v === 0
+            ? 'Пока без комментариев'
+            : v + ' ' + pluralRu(v, 'комментарий', 'комментария', 'комментариев');
+      }
+
+      function emptyFeedHtml() {
+        return (
+          '<div class="feed-empty">' +
+          '<div class="feed-empty-icon" aria-hidden="true">' +
+          miniIcon('messages') +
+          '</div>' +
+          '<div class="feed-empty-title">Пока нет комментариев</div>' +
+          '<div class="feed-empty-sub">Начните обсуждение первым — напишите комментарий ниже</div>' +
+          '</div>'
+        );
+      }
+
+      /** Подряд идущие сообщения одного автора (до 5 минут) визуально склеиваются в серию. */
+      var GROUP_WINDOW_MS = 5 * 60 * 1000;
+      var regroupQueued = false;
+
+      function regroupFeed() {
+        regroupQueued = false;
+        if (!feedEl) return;
+        var groups = feedEl.querySelectorAll('.comment-group');
+        var prev = null;
+        for (var i = 0; i < groups.length; i++) {
+          var g = groups[i];
+          g.classList.remove('grp-cont', 'grp-more');
+          var isUser = !!g.querySelector('.msg-user');
+          if (
+            isUser &&
+            prev &&
+            g.previousElementSibling === prev &&
+            !prev.classList.contains('has-channel-reply') &&
+            prev.getAttribute('data-author') &&
+            prev.getAttribute('data-author') === g.getAttribute('data-author') &&
+            prev.getAttribute('data-date-key') === g.getAttribute('data-date-key') &&
+            Math.abs(Number(g.getAttribute('data-ts')) - Number(prev.getAttribute('data-ts'))) <= GROUP_WINDOW_MS
+          ) {
+            g.classList.add('grp-cont');
+            prev.classList.add('grp-more');
+          }
+          prev = isUser ? g : null;
+        }
+      }
+
+      function scheduleRegroup() {
+        if (regroupQueued) return;
+        regroupQueued = true;
+        window.requestAnimationFrame(regroupFeed);
+      }
+
+      if (feedEl && typeof MutationObserver === 'function') {
+        new MutationObserver(scheduleRegroup).observe(feedEl, { childList: true });
+      }
+
+      function nameHue(name) {
+        var str = String(name || '');
+        var h = 0;
+        for (var i = 0; i < str.length; i++) {
+          h = (h * 31 + str.charCodeAt(i)) >>> 0;
+        }
+        var palette = [205, 228, 258, 286, 318, 346, 14, 164, 186];
+        return palette[h % palette.length];
       }
 
       function setChannelHeader(title, avatarUrl) {
@@ -3664,7 +3788,7 @@
         var lastCls = isLastReply ? ' msg-channel-last' : '';
         var stackCls = showChannelAvatar ? '' : ' msg-channel-stacked';
         var nameHtml = showChannelAvatar
-          ? '<div class="tg-name">' + replyLabel + '</div>'
+          ? '<div class="tg-name">' + replyLabel + miniIcon('badgeCheck', 'ic-verified') + '</div>'
           : '';
         var quoteHtml = '';
         if (replyToUsername || replyToText) {
@@ -3794,13 +3918,19 @@
             return r && r.from_telegram;
           });
         var answeredTgBadge = answeredInTg
-          ? '<div class="tg-answered-badge">' + escDisplay('✅ Отвечено в Telegram') + '</div>'
+          ? '<div class="tg-answered-badge">' + miniIcon('checkCircle') + '<span>Отвечено в Telegram</span>' + '</div>'
           : '';
         return (
           '<div class="comment-group' +
           groupExtraCls +
           '" data-comment-id="' +
           esc(c.comment_id) +
+          '" data-author="' +
+          esc(String(c.user_id != null ? c.user_id : c.username || '')) +
+          '" data-ts="' +
+          (cts ? cts.getTime() : 0) +
+          '" style="--h:' +
+          nameHue(c.username || c.user_id) +
           '"' +
           dkAttr +
           '>' +
@@ -4200,7 +4330,7 @@
                 bumpCommentCount(-1);
               }
               if (!feedEl.querySelector('.comment-group')) {
-                feedEl.innerHTML = '<div class="feed-empty">Пока нет комментариев</div>';
+                feedEl.innerHTML = emptyFeedHtml();
               }
             });
           }
@@ -4305,7 +4435,7 @@
         knownIds.clear();
         feedEl.innerHTML = '';
         if (!list.length) {
-          feedEl.innerHTML = '<div class="feed-empty">Пока нет комментариев</div>';
+          feedEl.innerHTML = emptyFeedHtml();
           return;
         }
         var frag = document.createDocumentFragment();
@@ -4341,7 +4471,7 @@
           }
         });
         if (!feedEl.querySelector('.comment-group') && list.length === 0) {
-          feedEl.innerHTML = '<div class="feed-empty">Пока нет комментариев</div>';
+          feedEl.innerHTML = emptyFeedHtml();
         }
         appendNewOnly(list);
       }

@@ -131,7 +131,7 @@
       <div id="adminBanner" class="admin-banner">Режим администратора. Чтобы отвечать на комментарии, откройте приложение из уведомления по конкретному посту.</div>
       <div class="hero">
         <button type="button" id="themeToggle" class="theme-toggle" aria-label="Тема: Авто">
-          <span id="themeIcon" class="theme-icon" aria-hidden="true">✨</span>
+          <span id="themeIcon" class="theme-icon" aria-hidden="true"></span>
           <span id="themeLabel" class="theme-label">Авто</span>
         </button>
         <div class="brand">
@@ -181,7 +181,7 @@
           <div class="section-title">Связки TG ↔ MAX</div>
           <div class="channel-link-list" id="homeChannelLinksList"></div>
           <button type="button" class="btn-dashed" id="btnCreateChannelLink" style="margin-top:8px">
-            Связать TG ↔ MAX
+            <span data-icon="link" aria-hidden="true"></span><span>Связать TG ↔ MAX</span>
           </button>
         </div>
         <div>
@@ -197,7 +197,7 @@
             />
             <button type="button" class="btn-secondary" id="tgChannelManualBtn">Найти канал</button>
           </div>
-          <button type="button" class="btn-dashed" id="btnConnect">Подключить канал</button>
+          <button type="button" class="btn-dashed" id="btnConnect"><span data-icon="plus" aria-hidden="true"></span><span>Подключить канал</span></button>
           <div class="connect-hint" id="connectHint"></div>
         </div>
       </div>
@@ -240,7 +240,7 @@
             alt=""
             decoding="async"
             loading="lazy"
-            onerror="this.style.display='none';this.parentElement.textContent='\uD83D\uDCAC';"
+            onerror="this.style.display='none';"
           />
         </div>
 
@@ -257,21 +257,21 @@
 
         <div class="join-perks">
           <div class="perk-card">
-            <div class="perk-icon purple" aria-hidden="true">🔔</div>
+            <div class="perk-icon purple" aria-hidden="true" data-icon="bellRing"></div>
             <div class="perk-text">
               <div class="perk-title">Мгновенные уведомления</div>
               <div class="perk-sub">О каждом новом комментарии</div>
             </div>
           </div>
           <div class="perk-card">
-            <div class="perk-icon teal" aria-hidden="true">💬</div>
+            <div class="perk-icon teal" aria-hidden="true" data-icon="message"></div>
             <div class="perk-text">
               <div class="perk-title">Ответы от канала</div>
               <div class="perk-sub">Отвечайте подписчикам в Mini App</div>
             </div>
           </div>
           <div class="perk-card">
-            <div class="perk-icon amber" aria-hidden="true">✅</div>
+            <div class="perk-icon amber" aria-hidden="true" data-icon="badgeCheck"></div>
             <div class="perk-text">
               <div class="perk-title">Статус в команде</div>
               <div class="perk-sub">Видно кто из команды ответил</div>
@@ -279,7 +279,7 @@
           </div>
         </div>
 
-        <a class="join-btn-primary" id="joinLaunchBtn" href="#">🚀 Подключить уведомления</a>
+        <a class="join-btn-primary" id="joinLaunchBtn" href="#"><span data-icon="bellRing" aria-hidden="true"></span><span>Подключить уведомления</span></a>
         <button type="button" class="join-btn-secondary" id="joinLearnBtn">Узнать подробнее</button>
         <p class="join-footer-note">
           После нажатия откроется чат с ботом.
@@ -290,85 +290,20 @@
 
     <div id="view-gate" class="view hidden">
       <div class="gate-inner">
-        <div style="
-          width: 88px; height: 88px;
-          border-radius: 28px;
-          background: var(--accent-bg);
-          border: 1px solid var(--accent-border);
-          display: flex; align-items: center; justify-content: center;
-          font-size: 40px;
-          margin-bottom: 24px;
-        ">💬</div>
-
-        <div style="font-size:22px;font-weight:700;color:var(--text-on-accent);margin-bottom:8px">
-          Комментарии канала
-        </div>
-        <div id="gateChannelName" style="
-          font-size:14px;color:var(--text-soft);margin-bottom:28px
-        "></div>
-
-        <div style="
-          font-size:15px;color:var(--text-secondary);
-          line-height:1.6;margin-bottom:32px;max-width:280px
-        ">
-          Чтобы писать комментарии и получать ответы — запустите бота. Это займёт 5 секунд.
-        </div>
-
-        <a id="gateLaunchBtn" href="#" style="
-          display: block;
-          width: 100%;
-          max-width: 300px;
-          padding: 16px;
-          background: var(--accent);
-          border-radius: 14px;
-          color: var(--text-on-accent);
-          font-size: 16px;
-          font-weight: 700;
-          text-decoration: none;
-          margin-bottom: 32px;
-        ">💬 Написать боту</a>
-
-        <p id="gateLaunchHint" style="
-          font-size: 13px;
-          color: var(--text-dim);
-          line-height: 1.5;
-          max-width: 300px;
-          margin: 0 0 16px;
-          white-space: pre-line;
-        ">
+        <div class="gate-icon" aria-hidden="true" data-icon="messages"></div>
+        <h1 class="gate-title">Комментарии канала</h1>
+        <div class="gate-channel" id="gateChannelName"></div>
+        <p class="gate-desc">Чтобы писать комментарии и получать ответы — запустите бота. Это займёт 5 секунд.</p>
+        <a id="gateLaunchBtn" class="gate-btn" href="#"><span data-icon="message" aria-hidden="true"></span><span>Написать боту</span></a>
+        <p id="gateLaunchHint" class="gate-hint">
 Напишите боту любое сообщение — например «привет»
 Затем вернитесь сюда
         </p>
-
-        <div style="
-          background: var(--surface);
-          border: 1px solid var(--surface-border);
-          border-radius: 14px;
-          padding: 16px 20px;
-          max-width: 300px;
-          width: 100%;
-          text-align: left;
-        ">
-          <div style="font-size:12px;color:var(--text-subtle);
-                      margin-bottom:10px;text-transform:uppercase;
-                      letter-spacing:.06em">После запуска вы сможете</div>
-          <div style="display:flex;flex-direction:column;gap:8px">
-            <div style="font-size:14px;color:var(--text-secondary);
-                        display:flex;align-items:center;gap:10px">
-              <span style="color:var(--teal);font-size:16px">✓</span>
-              Писать комментарии к постам
-            </div>
-            <div style="font-size:14px;color:var(--text-secondary);
-                        display:flex;align-items:center;gap:10px">
-              <span style="color:var(--teal);font-size:16px">✓</span>
-              Получать ответы от канала
-            </div>
-            <div style="font-size:14px;color:var(--text-secondary);
-                        display:flex;align-items:center;gap:10px">
-              <span style="color:var(--teal);font-size:16px">✓</span>
-              Видеть все обсуждения поста
-            </div>
-          </div>
+        <div class="gate-perks">
+          <div class="gate-perks-title">После запуска вы сможете</div>
+          <div class="gate-perk"><span class="gate-perk-ic" data-icon="check" aria-hidden="true"></span>Писать комментарии к постам</div>
+          <div class="gate-perk"><span class="gate-perk-ic" data-icon="check" aria-hidden="true"></span>Получать ответы от канала</div>
+          <div class="gate-perk"><span class="gate-perk-ic" data-icon="check" aria-hidden="true"></span>Видеть все обсуждения поста</div>
         </div>
       </div>
     </div>
@@ -382,19 +317,15 @@
               <div class="channel-name" id="chName">Канал</div>
               <div class="channel-comment-count" id="countBadge" title="Комментариев">Комментарии: 0</div>
             </div>
-            <a id="managerBtn" href="#" target="_blank" title="Написать менеджеру">
-              <svg class="manager-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M7.9 20A9 9 0 1 0 4 16.5L2 22z" />
-                <path d="M8 10h8" />
-                <path d="M8 14h5" />
-              </svg>
-              <span>Менеджер</span>
+            <a id="managerBtn" href="#" target="_blank" title="Написать менеджеру" aria-label="Написать менеджеру">
+              <span class="manager-btn-icon" data-icon="message" aria-hidden="true"></span>
+              <span class="manager-btn-label">Менеджер</span>
             </a>
           </div>
           <button type="button" class="post-preview" id="postPreviewBtn" title="Открыть пост" aria-label="Открыть пост">
             <div class="post-preview-body">
               <div class="post-preview-text" id="postPreviewText">Загрузка…</div>
-              <div class="post-preview-action" id="postPreviewAction">Открыть в канале</div>
+              <div class="post-preview-action"><span id="postPreviewAction">Открыть в канале</span><span class="post-preview-chev" data-icon="chevronRight" aria-hidden="true"></span></div>
             </div>
             <img class="post-thumb" id="postThumb" alt="" />
           </button>
@@ -403,7 +334,7 @@
           <div class="post-detail-card" role="dialog" aria-modal="true" aria-labelledby="postDetailTitle">
             <div class="post-detail-header">
               <div class="post-detail-title" id="postDetailTitle">Пост канала</div>
-              <button type="button" class="post-detail-close" id="postDetailClose" aria-label="Закрыть">✕</button>
+              <button type="button" class="post-detail-close" id="postDetailClose" aria-label="Закрыть" data-icon="x"></button>
             </div>
             <div class="post-detail-scroll">
               <div class="post-detail-text" id="postDetailText"></div>
@@ -425,85 +356,60 @@
           </div>
         </div>
         <div id="photoViewerOverlay" class="photo-viewer-overlay hidden" aria-hidden="true">
-          <button type="button" class="photo-viewer-close" id="photoViewerClose" aria-label="Закрыть">✕</button>
+          <button type="button" class="photo-viewer-close" id="photoViewerClose" aria-label="Закрыть" data-icon="x"></button>
           <div class="photo-viewer-stage">
-            <button type="button" class="photo-viewer-nav photo-viewer-prev hidden" id="photoViewerPrev" aria-label="Предыдущее фото">‹</button>
+            <button type="button" class="photo-viewer-nav photo-viewer-prev hidden" id="photoViewerPrev" aria-label="Предыдущее фото" data-icon="chevronLeft"></button>
             <img id="photoViewerImg" alt="Фото" />
-            <button type="button" class="photo-viewer-nav photo-viewer-next hidden" id="photoViewerNext" aria-label="Следующее фото">›</button>
+            <button type="button" class="photo-viewer-nav photo-viewer-next hidden" id="photoViewerNext" aria-label="Следующее фото" data-icon="chevronRight"></button>
           </div>
           <div id="photoViewerCounter" class="photo-viewer-counter hidden"></div>
         </div>
         <div class="composer-wrap">
           <div id="commentsClosedBanner" class="comments-closed-banner" hidden>
-            <span class="comments-closed-icon" aria-hidden="true">🔒</span>
+            <span class="comments-closed-icon" aria-hidden="true" data-icon="lock"></span>
             <span class="comments-closed-text">Комментарии временно закрыты. Обсуждение ведётся в Telegram.</span>
           </div>
           <div id="replyBanner" class="reply-banner" style="display:none">
             <div class="reply-banner-inner">
-              <span class="reply-banner-icon">↩</span>
+              <span class="reply-banner-icon" data-icon="reply" aria-hidden="true"></span>
               <div class="reply-banner-text">
                 <div class="reply-banner-label">Отвечает</div>
                 <div class="reply-banner-name" id="replyBannerName"></div>
               </div>
-              <button type="button" class="reply-banner-close" id="replyBannerClose">✕</button>
+              <button type="button" class="reply-banner-close" id="replyBannerClose" aria-label="Отменить ответ" data-icon="x"></button>
             </div>
           </div>
           <div class="composer">
-            <button type="button" class="composer-photo-btn" id="photoBtn" aria-label="Прикрепить фото">📎</button>
+            <button type="button" class="composer-photo-btn" id="photoBtn" aria-label="Прикрепить фото" data-icon="image"></button>
             <input type="file" id="photoInput" class="composer-photo-input" accept="image/*" multiple />
             <textarea id="input" class="composer-input" rows="1" placeholder="Написать комментарий…" autocomplete="off"></textarea>
-            <button type="button" class="send-btn" id="sendBtn" aria-label="Отправить" disabled>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M22 2L11 13" />
-                <path d="M22 2L15 22L11 13L2 9L22 2Z" />
-              </svg>
-            </button>
+            <button type="button" class="send-btn" id="sendBtn" aria-label="Отправить" data-icon="send" disabled></button>
           </div>
           <div id="composerAttachments" class="composer-attachments"></div>
         </div>
       </div>
     </div>
 
-    <div id="settingsOverlay" style="display:none;position:absolute;top:0;left:0;
-      right:0;bottom:0;background:var(--overlay-bg);z-index:100;
-      flex-direction:column;justify-content:flex-end;border-radius:inherit">
+    <div id="settingsOverlay" class="sheet-overlay">
+      <div id="settingsSheet" class="sheet">
+        <div class="sheet-grab" aria-hidden="true"></div>
 
-      <div id="settingsSheet" style="background:var(--bg-secondary);
-        border-radius:20px 20px 0 0;max-height:88%;overflow-y:auto">
-
-        <div style="width:36px;height:4px;border-radius:2px;
-          background:var(--border-strong);margin:12px auto 0"></div>
-
-        <div style="padding:14px 16px 12px;border-bottom:1px solid var(--border);
-          display:flex;align-items:center;gap:10px">
-          <div id="settingsChAv" style="width:32px;height:32px;border-radius:9px;
-            background:linear-gradient(135deg,var(--accent),var(--teal));
-            display:flex;align-items:center;justify-content:center;
-            font-size:12px;font-weight:700;color:#fff;flex-shrink:0"></div>
-          <div style="flex:1">
-            <div id="settingsChName" style="font-size:14px;font-weight:600;
-              color:var(--text-primary)">Канал</div>
-            <div style="font-size:11px;color:var(--text-muted)">Настройки канала</div>
+        <div class="sheet-head">
+          <div id="settingsChAv" class="sheet-av"></div>
+          <div class="sheet-head-meta">
+            <div id="settingsChName" class="sheet-title">Канал</div>
+            <div class="sheet-sub">Настройки канала</div>
           </div>
-          <button type="button" onclick="closeChannelSettings()" style="width:28px;height:28px;
-            border-radius:50%;background:var(--bg-surface);border:1px solid var(--border);
-            color:var(--text-muted);font-size:15px;cursor:pointer">✕</button>
+          <button type="button" class="sheet-close" onclick="closeChannelSettings()" aria-label="Закрыть" data-icon="x"></button>
         </div>
 
-        <div style="padding:16px">
-
-          <div style="margin-bottom:18px">
-            <div style="font-size:11px;font-weight:700;color:var(--text-muted);
-              text-transform:uppercase;letter-spacing:.06em;margin-bottom:7px">
-              📩 Менеджер для связи
-            </div>
+        <div class="sheet-body">
+          <div class="sheet-field">
+            <div class="sheet-label"><span data-icon="mail" aria-hidden="true"></span>Менеджер для связи</div>
             <div class="settings-url-row">
-              <input type="text" id="settingsManagerUrl" inputmode="url"
+              <input type="text" id="settingsManagerUrl" class="sheet-input" inputmode="url"
                 autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"
-                placeholder="https://max.ru/username"
-                style="width:100%;background:var(--input-bg);border:1px solid var(--input-border);
-                border-radius:10px;padding:10px 12px;font-size:16px;color:var(--text-primary);
-                outline:none;font-family:inherit"/>
+                placeholder="https://max.ru/username" />
               <button type="button" id="settingsManagerPaste" class="settings-paste-btn">
                 Вставить
               </button>
@@ -516,63 +422,26 @@
                 placeholder="https://max.ru/username"
                 autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
             </div>
-            <div style="font-size:11px;color:var(--text-muted);margin-top:5px">
-              Кнопка «Написать менеджеру» появится в комментариях
-            </div>
+            <div class="sheet-hint">Кнопка «Написать менеджеру» появится в комментариях</div>
           </div>
 
-          <div style="margin-bottom:18px">
-            <div style="font-size:11px;font-weight:700;color:var(--text-muted);
-              text-transform:uppercase;letter-spacing:.06em;margin-bottom:7px">
-              🕐 Режим работы
-            </div>
-            <input type="text" id="settingsWorkHours" placeholder="Пн–Пт 10:00–19:00"
-              style="width:100%;background:var(--input-bg);border:1px solid var(--input-border);
-              border-radius:10px;padding:10px 12px;font-size:16px;color:var(--text-primary);
-              outline:none;font-family:inherit"/>
-            <div id="settingsWorkStatus" style="display:none;margin-top:6px;
-              padding:6px 10px;border-radius:8px;font-size:12px;
-              background:var(--teal-bg);border:1px solid rgba(93,202,165,0.2);
-              color:var(--teal)"></div>
-            <div style="font-size:11px;color:var(--text-muted);margin-top:5px">
-              Например: Пн–Вс 10:00–20:00
-            </div>
+          <div class="sheet-field">
+            <div class="sheet-label"><span data-icon="clock" aria-hidden="true"></span>Режим работы</div>
+            <input type="text" id="settingsWorkHours" class="sheet-input" placeholder="Пн–Пт 10:00–19:00" />
+            <div id="settingsWorkStatus" class="settings-work-status" style="display:none"></div>
+            <div class="sheet-hint">Например: Пн–Вс 10:00–20:00</div>
           </div>
 
-          <button type="button" onclick="saveChannelSettings()" id="settingsSaveBtn"
-            style="width:100%;padding:13px;background:var(--accent);border:none;
-            border-radius:12px;color:#fff;font-size:14px;font-weight:700;cursor:pointer">
+          <button type="button" onclick="saveChannelSettings()" id="settingsSaveBtn" class="sheet-save">
             Сохранить настройки
           </button>
-          <div id="settingsSaveStatus" style="text-align:center;font-size:12px;
-            color:var(--teal);margin-top:8px;min-height:18px"></div>
+          <div id="settingsSaveStatus" class="sheet-save-status"></div>
         </div>
       </div>
     </div>
   </div>
 
-  <div
-    id="toast"
-    style="
-      position: fixed;
-      bottom: 80px;
-      left: 50%;
-      transform: translateX(-50%);
-      max-width: min(360px, 92vw);
-      text-align: center;
-      white-space: normal;
-      background: var(--teal-bg);
-      border: 1px solid var(--teal-border-strong);
-      color: var(--teal);
-      font-size: 13px;
-      padding: 10px 20px;
-      border-radius: 20px;
-      opacity: 0;
-      transition: opacity 0.3s;
-      pointer-events: none;
-      z-index: 100;
-    "
-  ></div>
+  <div id="toast" role="status" aria-live="polite"></div>
 
   <div id="channelLinkOverlay" class="overlay hidden" aria-hidden="true">
     <div class="overlay-card" id="channelLinkOverlayCard">
