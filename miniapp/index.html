@@ -352,6 +352,13 @@
             <button type="button" class="post-detail-open-channel hidden" id="postDetailOpenChannel">Открыть в канале</button>
           </div>
         </div>
+        <div id="clientCardOverlay" class="hidden" aria-hidden="true">
+          <div class="client-card" role="dialog" aria-modal="true" aria-label="Карточка клиента">
+            <div class="cc-grab" aria-hidden="true"></div>
+            <button type="button" class="cc-close" id="clientCardClose" aria-label="Закрыть" data-icon="x"></button>
+            <div class="cc-scroll" id="clientCardBody"></div>
+          </div>
+        </div>
         <div id="err"></div>
         <div id="feed"></div>
 

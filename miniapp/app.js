@@ -30,6 +30,12 @@
       search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
       link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
       plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+      phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
+      calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+      shoppingBag: '<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/>',
+      copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+      activity: '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.48 12H2"/>',
+      shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
       smile: '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/>',
       keyboard: '<path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="3"/>',
       backspace: '<path d="M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><path d="m12 9 6 6"/><path d="m18 9-6 6"/>',
@@ -3517,6 +3523,250 @@
         });
       }
 
+
+      var clientCardOverlayEl = document.getElementById('clientCardOverlay');
+      var clientCardBodyEl = document.getElementById('clientCardBody');
+      var clientCardCloseEl = document.getElementById('clientCardClose');
+      var clientCardToken = 0;
+
+      function ccDate(iso) {
+        var d = iso ? new Date(iso) : null;
+        if (!d || isNaN(d.getTime())) return '';
+        return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
+      }
+
+      function ccAgo(iso) {
+        var d = iso ? new Date(iso) : null;
+        if (!d || isNaN(d.getTime())) return '';
+        var days = Math.floor((Date.now() - d.getTime()) / 86400000);
+        if (days < 1) return 'сегодня';
+        if (days === 1) return 'вчера';
+        if (days < 31) return days + ' ' + pluralRu(days, 'день', 'дня', 'дней') + ' назад';
+        var months = Math.floor(days / 30.4);
+        if (months < 12) return months + ' ' + pluralRu(months, 'месяц', 'месяца', 'месяцев') + ' назад';
+        var years = Math.floor(days / 365);
+        return years + ' ' + pluralRu(years, 'год', 'года', 'лет') + ' назад';
+      }
+
+      function ccHeroHtml(name, username, avatarUrl, uid, chipsHtml) {
+        var shown = name || 'Клиент';
+        var avatar = avatarUrl
+          ? '<img src="' + esc(avatarUrl) + '" alt="" />'
+          : esc(initials(shown));
+        return (
+          '<div class="cc-hero" style="--h:' + nameHue(shown) + '">' +
+          '<button type="button" class="cc-avatar' + (avatarUrl ? ' zoomable' : '') + '" id="ccAvatar"' +
+          (avatarUrl ? ' data-photo="' + esc(avatarUrl) + '" aria-label="Открыть фото"' : ' tabindex="-1"') +
+          '>' + avatar + '</button>' +
+          '<div class="cc-name">' + escDisplay(shown) + '</div>' +
+          (username ? '<div class="cc-username">@' + esc(username) + '</div>' : '') +
+          (chipsHtml ? '<div class="cc-chips">' + chipsHtml + '</div>' : '') +
+          '</div>'
+        );
+      }
+
+      function ccRowHtml(icon, tone, label, value, sub, actionsHtml, muted) {
+        return (
+          '<div class="cc-row">' +
+          '<div class="cc-row-ic' + (tone ? ' ' + tone : '') + '">' + miniIcon(icon) + '</div>' +
+          '<div class="cc-row-body">' +
+          '<div class="cc-row-label">' + esc(label) + '</div>' +
+          '<div class="cc-row-value' + (muted ? ' muted' : '') + '">' + value + '</div>' +
+          (sub ? '<div class="cc-row-sub">' + esc(sub) + '</div>' : '') +
+          '</div>' +
+          (actionsHtml ? '<div class="cc-row-actions">' + actionsHtml + '</div>' : '') +
+          '</div>'
+        );
+      }
+
+      function ccPostHtml(p) {
+        var thumb = p.photo_url
+          ? '<img src="' + esc(p.photo_url) + '" alt="" loading="lazy" />'
+          : miniIcon('image');
+        var n = p.comments_count || 0;
+        return (
+          '<div class="cc-item' + (p.is_booking ? ' booking' : '') + '">' +
+          '<div class="cc-item-thumb">' + thumb + '</div>' +
+          '<div class="cc-item-body">' +
+          '<div class="cc-item-title">' + escDisplay(p.title || 'Пост') + '</div>' +
+          '<div class="cc-item-meta">' +
+          (p.is_booking
+            ? '<span class="cc-tag booking">Бронь</span>'
+            : '<span class="cc-tag">Комментарий</span>') +
+          '<span>' + esc(ccDate(p.first_comment_at)) + '</span>' +
+          (n > 1 ? '<span>' + n + ' ' + pluralRu(n, 'сообщение', 'сообщения', 'сообщений') + '</span>' : '') +
+          '</div>' +
+          (p.last_comment_text ? '<div class="cc-item-quote">«' + escDisplay(p.last_comment_text) + '»</div>' : '') +
+          '</div>' +
+          '</div>'
+        );
+      }
+
+      function renderClientCard(d) {
+        var chips = '';
+        if (d.is_owner) chips += '<span class="cc-chip accent">' + miniIcon('shield') + 'Владелец</span>';
+        else if (d.is_admin) chips += '<span class="cc-chip accent">' + miniIcon('shield') + 'Админ</span>';
+        var src = d.source === 'telegram' ? 'Telegram' : d.source === 'vk' ? 'ВКонтакте' : 'MAX';
+        chips += '<span class="cc-chip">' + esc(src) + '</span>';
+        chips += '<span class="cc-chip">ID ' + esc(String(d.user_id)) + '</span>';
+
+        var phoneActions = d.phone
+          ? '<button type="button" class="cc-icon-btn" data-cc-copy="' + esc(d.phone) + '" aria-label="Скопировать номер">' + miniIcon('copy') + '</button>' +
+            '<a class="cc-icon-btn" href="tel:' + esc(d.phone) + '" aria-label="Позвонить">' + miniIcon('phone') + '</a>'
+          : '';
+        var rows = ccRowHtml(
+          'phone', 'teal', 'Телефон',
+          d.phone ? esc(d.phone) : 'Не указан',
+          d.phone ? '' : 'Клиент ещё не делился номером с ботом',
+          phoneActions, !d.phone
+        );
+        if (d.subscribed_at) {
+          rows += ccRowHtml('calendar', '', 'Подписан на канал', esc(ccDate(d.subscribed_at)), ccAgo(d.subscribed_at), '', false);
+        } else {
+          rows += ccRowHtml(
+            'calendar', '', 'Подписан на канал', 'Нет данных',
+            d.first_seen_at ? 'В комментариях с ' + ccDate(d.first_seen_at) : '', '', true
+          );
+        }
+        if (d.last_activity_at) {
+          rows += ccRowHtml('activity', '', 'Последняя активность', esc(ccDate(d.last_activity_at)), ccAgo(d.last_activity_at), '', false);
+        }
+
+        var st = d.stats || {};
+        var stats =
+          '<div class="cc-stats">' +
+          '<div class="cc-stat hl"><b>' + (st.bookings || 0) + '</b><span>' + pluralRu(st.bookings || 0, 'бронь', 'брони', 'броней') + '</span></div>' +
+          '<div class="cc-stat"><b>' + (st.posts || 0) + '</b><span>' + pluralRu(st.posts || 0, 'товар', 'товара', 'товаров') + '</span></div>' +
+          '<div class="cc-stat"><b>' + (st.comments || 0) + '</b><span>' + pluralRu(st.comments || 0, 'комментарий', 'комментария', 'комментариев') + '</span></div>' +
+          '</div>';
+
+        var posts = Array.isArray(d.posts) ? d.posts : [];
+        var list = posts.length
+          ? '<div class="cc-list">' + posts.map(ccPostHtml).join('') + '</div>'
+          : '<div class="cc-empty">Пока нет комментариев к товарам</div>';
+
+        clientCardBodyEl.innerHTML =
+          ccHeroHtml(d.name, d.username, d.avatar_url, d.user_id, chips) +
+          stats +
+          '<div class="cc-section-title">Контакты</div><div class="cc-info">' + rows + '</div>' +
+          '<div class="cc-section-title">Брони и товары</div>' + list;
+      }
+
+      function closeClientCard() {
+        if (!clientCardOverlayEl) return;
+        clientCardToken++;
+        clientCardOverlayEl.classList.add('hidden');
+        clientCardOverlayEl.classList.remove('open');
+        clientCardOverlayEl.setAttribute('aria-hidden', 'true');
+      }
+
+      function openClientCard(clientId, nameHint, avatarHint) {
+        if (!isAdmin || !clientCardOverlayEl || !clientCardBodyEl) return;
+        var token = ++clientCardToken;
+        clientCardBodyEl.innerHTML =
+          ccHeroHtml(nameHint, '', avatarHint, clientId, '') +
+          '<div class="cc-skel"></div><div class="cc-skel"></div><div class="cc-skel"></div>';
+        clientCardOverlayEl.classList.remove('hidden');
+        clientCardOverlayEl.classList.add('open');
+        clientCardOverlayEl.setAttribute('aria-hidden', 'false');
+        var ids = resolveLookupIds();
+        var url =
+          '/api/client-card?user_id=' + encodeURIComponent(String(userId || '')) +
+          '&client_id=' + encodeURIComponent(String(clientId)) +
+          '&chat_id=' + encodeURIComponent(String(ids.chatId || chatId || '')) +
+          (inTelegram ? '&platform=telegram' : '');
+        apiFetch(url, { headers: miniappLookupHeaders() })
+          .then(function (r) {
+            return r.json().then(
+              function (j) { return { ok: r.ok, status: r.status, data: j }; },
+              function () { return { ok: false, status: r.status, data: null }; }
+            );
+          })
+          .then(function (res) {
+            if (token !== clientCardToken) return;
+            if (res.ok && res.data) {
+              renderClientCard(res.data);
+              return;
+            }
+            var msg =
+              res.status === 403
+                ? 'Карточка клиента доступна только администраторам канала'
+                : res.status === 404
+                  ? 'Клиент не найден'
+                  : 'Не удалось загрузить карточку. Попробуйте ещё раз';
+            clientCardBodyEl.innerHTML =
+              ccHeroHtml(nameHint, '', avatarHint, clientId, '') +
+              '<div class="cc-error">' + esc(msg) + '</div>';
+          })
+          .catch(function () {
+            if (token !== clientCardToken) return;
+            clientCardBodyEl.innerHTML =
+              ccHeroHtml(nameHint, '', avatarHint, clientId, '') +
+              '<div class="cc-error">Не удалось загрузить карточку. Проверьте соединение</div>';
+          });
+      }
+
+      function copyClientPhone(phone) {
+        function done() { showToast('Номер скопирован'); }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(phone).then(done, function () { showToast('Не удалось скопировать'); });
+          return;
+        }
+        try {
+          var ta = document.createElement('textarea');
+          ta.value = phone;
+          ta.style.cssText = 'position:fixed;opacity:0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          done();
+        } catch (e) {
+          showToast('Не удалось скопировать');
+        }
+      }
+
+      if (clientCardOverlayEl && clientCardOverlayEl.dataset.bound !== '1') {
+        clientCardOverlayEl.dataset.bound = '1';
+        clientCardOverlayEl.addEventListener('click', function (e) {
+          if (e.target === clientCardOverlayEl) {
+            closeClientCard();
+            return;
+          }
+          var copyBtn = e.target.closest ? e.target.closest('[data-cc-copy]') : null;
+          if (copyBtn) {
+            copyClientPhone(copyBtn.getAttribute('data-cc-copy'));
+            return;
+          }
+          var av = e.target.closest ? e.target.closest('#ccAvatar') : null;
+          if (av && av.getAttribute('data-photo')) {
+            openPhotoViewer([av.getAttribute('data-photo')], 0);
+          }
+        });
+        if (clientCardCloseEl) clientCardCloseEl.addEventListener('click', closeClientCard);
+        document.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape' && clientCardOverlayEl.classList.contains('open')) closeClientCard();
+        });
+      }
+
+      if (feedEl && feedEl.dataset.clientCardBound !== '1') {
+        feedEl.dataset.clientCardBound = '1';
+        var onClientAvatar = function (e) {
+          var av = e.target.closest ? e.target.closest('.av-clickable[data-client-id]') : null;
+          if (!av) return;
+          if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
+          e.preventDefault();
+          e.stopPropagation();
+          openClientCard(
+            av.getAttribute('data-client-id'),
+            av.getAttribute('data-client-name') || '',
+            av.getAttribute('data-client-avatar') || ''
+          );
+        };
+        feedEl.addEventListener('click', onClientAvatar);
+        feedEl.addEventListener('keydown', onClientAvatar);
+      }
+
       function renderComposerAttachments() {
         if (!composerAttachmentsEl) return;
         if (!pendingPhotoFiles.length) {
@@ -4011,6 +4261,21 @@
         );
       }
 
+      function clientAvatarAttrs(c) {
+        if (!isAdmin || c.user_id == null || c.source === 'vk') return '"';
+        var cidStr = String(c.comment_id || '');
+        if (cidStr.indexOf('temp-') === 0) return '"';
+        return (
+          ' av-clickable" role="button" tabindex="0" aria-label="Карточка клиента" data-client-id="' +
+          esc(String(c.user_id)) +
+          '" data-client-name="' +
+          esc(String(c.username || '')) +
+          '" data-client-avatar="' +
+          esc(String(resolveCommentAvatarUrl(c) || '')) +
+          '"'
+        );
+      }
+
       function buildUserBlock(c) {
         if (c.posted_as_channel) {
           return buildChannelOnlyCommentGroup(c);
@@ -4089,7 +4354,9 @@
           '<div class="' +
           userMsgCls +
           '">' +
-          '<div class="av av-u">' +
+          '<div class="av av-u' +
+          clientAvatarAttrs(c) +
+          '>' +
           av +
           '</div>' +
           '<div class="tg-bubble bubble-u">' +

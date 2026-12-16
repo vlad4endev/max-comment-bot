@@ -31,6 +31,8 @@ import { evaluateComment } from '../services/antispamService'
 import type { Comment } from '../services/commentStore'
 import { commentStore } from '../services/commentStore'
 import { subscriberStore } from '../services/subscriberStore'
+import { clientContactStore } from '../services/clientContactStore'
+import { buildClientCardActivity } from '../services/clientCardService'
 import { notifyUserAboutMiniappReply, syncAdminCommentNotification } from '../services/notificationService'
 import { notifyAdminsAboutNewComment } from '../services/commentAdminNotify'
 import { syncTelegramAdminCommentNotification } from '../services/telegramAdminNotificationService'
@@ -57,6 +59,16 @@ import type { Post } from '../services/postStore'
 import { isPostCommentsClosedInMax, postStore, resolveChannelPostUrl } from '../services/postStore'
 
 const MAX_POST_GALLERY_PHOTOS = 10
+
+/** MAX timestamps are unix milliseconds; tolerate seconds just in case. */
+function epochToIso(value: number | null | undefined): string | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return null
+  }
+  const ms = value < 1e12 ? value * 1000 : value
+  const d = new Date(ms)
+  return Number.isNaN(d.getTime()) ? null : d.toISOString()
+}
 
 /** Every image of the channel post (album order), first one is always {@link Post.photo_url}. */
 export function collectPostPhotoUrls(post: Post): string[] {
@@ -88,7 +100,11 @@ import {
   userMiniappSettingsStore,
 } from '../services/userMiniappSettingsStore'
 import { fullyRemoveUserFromBot } from '../services/userAccessCleanup'
-import { resolveMemberAvatarUrls, resolveMemberDisplayName } from '../utils/memberAvatar'
+import {
+  extractMemberAvatarUrl,
+  resolveMemberAvatarUrls,
+  resolveMemberDisplayName,
+} from '../utils/memberAvatar'
 import {
   confirmChannelLinkDraft,
   createChannelLinkDraft,
@@ -1001,6 +1017,126 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       bot_nickname: isTelegram ? 'commentvmax_bot' : config.BOT_NICKNAME,
       telegram_bot_username: isTelegram ? 'commentvmax_bot' : null,
     })
+  })
+
+  async function isMiniappChannelAdmin(
+    req: express.Request,
+    userId: number,
+    chatId: number,
+  ): Promise<boolean> {
+    if (!isTelegramMiniappPlatform(req)) {
+      return isUserAdminOfChannel(deps.bot, chatId, userId)
+    }
+    const maxChatId = Math.abs(chatId)
+    if (
+      verifyTelegramMiniappAuth({
+        telegramUserId: userId,
+        maxChatId,
+        tgUidRaw:
+          parseHeaderString(req.headers['x-miniapp-tg-uid']) ?? parseNonEmptyString(req.query.tg_uid),
+        tgExpRaw:
+          parseHeaderString(req.headers['x-miniapp-tg-exp']) ?? parseNonEmptyString(req.query.tg_exp),
+        tgSigRaw:
+          parseHeaderString(req.headers['x-miniapp-tg-sig']) ?? parseNonEmptyString(req.query.tg_sig),
+      })
+    ) {
+      return true
+    }
+    try {
+      if (await canManageMaxCommentViaTelegram(deps.bot, userId, maxChatId)) {
+        return true
+      }
+    } catch {
+      // fall through to membership checks
+    }
+    for (const gateUserId of collectGateUserIds(userId, true)) {
+      if (await isUserAdminOfChannel(deps.bot, chatId, gateUserId)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  /** Admin-only client card: profile, phone (if the client shared it), subscription date, reservations. */
+  router.get('/client-card', async (req, res) => {
+    const claimedActorId = parsePositiveInt(req.query.user_id)
+    const clientId = parsePositiveInt(req.query.client_id)
+    const chatIdRaw = parseNonZeroInt(req.query.chat_id)
+    if (!claimedActorId || !clientId || !chatIdRaw) {
+      res.status(400).json({ error: 'missing or invalid user_id, client_id or chat_id' })
+      return
+    }
+    const actorId = gateMiniappActor(req, res, {
+      route: 'GET /client-card',
+      claimedUserId: claimedActorId,
+      chatId: chatIdRaw,
+    })
+    if (actorId === null) {
+      return
+    }
+    const chatId = resolveCanonicalChannelChatId(chatIdRaw) ?? chatIdRaw
+    try {
+      if (!(await isMiniappChannelAdmin(req, actorId, chatId))) {
+        res.status(403).json({ error: 'Доступ запрещён' })
+        return
+      }
+
+      const activity = buildClientCardActivity(chatId, clientId)
+      let member: ChatMember | null = null
+      try {
+        const { members } = await deps.bot.api.getChatMembers(chatId, { user_ids: [clientId] })
+        member = members.find((m) => m.user_id === clientId) ?? null
+      } catch (err: unknown) {
+        logger.debug('GET /client-card: getChatMembers failed', { chatId, clientId, err })
+      }
+      const snapshot =
+        member === null
+          ? (channelSubscriberSnapshotStore
+              .listMembersForUser(clientId)
+              .find((m) => Math.abs(m.channel_chat_id) === Math.abs(chatId)) ?? null)
+          : null
+
+      if (member === null && snapshot === null && activity.comments_count === 0) {
+        res.status(404).json({ error: 'client not found' })
+        return
+      }
+
+      const contact = clientContactStore.get(clientId)
+      const joinTime = member?.join_time ?? snapshot?.join_time ?? null
+      const lastActivityTime = member?.last_activity_time ?? snapshot?.last_activity_time ?? null
+      const name =
+        member?.name?.trim() ||
+        snapshot?.name?.trim() ||
+        activity.last_username ||
+        contact?.full_name ||
+        null
+      const avatar =
+        extractMemberAvatarUrl(member ?? undefined) ?? snapshot?.avatar_url ?? activity.last_avatar_url
+
+      res.setHeader('Cache-Control', 'private, no-store')
+      res.json({
+        user_id: clientId,
+        name,
+        username: member?.username ?? snapshot?.username ?? null,
+        avatar_url: avatar ?? null,
+        phone: contact?.phone ?? null,
+        source: activity.source ?? 'max',
+        is_admin: Boolean(member?.is_admin ?? snapshot?.is_admin),
+        is_owner: Boolean(member?.is_owner ?? snapshot?.is_owner),
+        subscribed_at: epochToIso(joinTime),
+        last_activity_at: epochToIso(lastActivityTime) ?? activity.last_comment_at,
+        first_seen_at: activity.first_seen_at,
+        stats: {
+          comments: activity.comments_count,
+          posts: activity.posts_count,
+          bookings: activity.bookings_count,
+        },
+        posts: activity.posts,
+      })
+    } catch (err: unknown) {
+      logger.error('GET /api/client-card failed', { chatId, clientId, err })
+      res.status(500).json({ error: 'internal error' })
+    }
   })
 
   router.post('/register-subscriber', registerSubscriberLimiter, (req, res) => {
