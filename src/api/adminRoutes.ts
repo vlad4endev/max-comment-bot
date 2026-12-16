@@ -43,6 +43,8 @@ import {
   resolveDeadLetter,
   retryDeadLetter,
 } from '../services/commentDeadLetterStore'
+import { ackUserIncident, countOpenUserIncidents, listOpenUserIncidents } from '../services/userIncidentStore'
+import { getUserVisibleReady } from '../services/userVisibleHealth'
 import { postStore } from '../services/postStore'
 import { stateManager } from '../services/stateManager'
 import { subscriberStore } from '../services/subscriberStore'
@@ -2372,6 +2374,55 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
     disabledAdminStore.disableUser(userId)
     fullyRemoveUserFromBot(userId)
     res.json({ ok: true })
+  })
+
+  secured.get('/logs/incidents', (_req, res) => {
+    try {
+      const incidents = listOpenUserIncidents(20).map((row) => ({
+        id: row.id,
+        source: row.source,
+        route: row.route,
+        user_message: row.user_message,
+        raw_error: row.raw_error,
+        platform: row.platform,
+        chat_id: row.chat_id,
+        post_id: row.post_id,
+        hit_count: row.hit_count,
+        first_seen_at: new Date(row.first_seen_at).toISOString(),
+        last_seen_at: new Date(row.last_seen_at).toISOString(),
+      }))
+      let ready: { ok: boolean; reasons: string[] } = { ok: true, reasons: [] }
+      try {
+        const snap = getUserVisibleReady()
+        ready = { ok: snap.ok, reasons: snap.reasons }
+      } catch (err: unknown) {
+        logger.warn('admin /logs/incidents ready snapshot failed', err)
+        ready = { ok: false, reasons: ['Не удалось проверить состояние переноса'] }
+      }
+      res.json({
+        incidents,
+        open_count: countOpenUserIncidents(),
+        ready,
+      })
+    } catch (err: unknown) {
+      logger.error('admin /logs/incidents failed', err)
+      res.status(500).json({ error: 'internal error' })
+    }
+  })
+
+  secured.post('/logs/incidents/:id/ack', (req, res) => {
+    const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id
+    const id = Number.parseInt(String(raw ?? ''), 10)
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'invalid id' })
+      return
+    }
+    try {
+      res.json({ ok: ackUserIncident(id) })
+    } catch (err: unknown) {
+      logger.error('admin /logs/incidents ack failed', err)
+      res.status(500).json({ error: 'internal error' })
+    }
   })
 
   router.use(secured)

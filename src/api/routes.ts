@@ -94,6 +94,7 @@ import {
 } from '../services/maxChannelTelegramAdminInvite'
 import { cacheGetOrCompute } from '../cache/tieredCache'
 import { logger } from '../utils/logger'
+import { recordUserIncident } from '../services/userIncidentStore'
 
 export interface CommentApiRouterDeps {
   bot: Bot
@@ -766,12 +767,58 @@ const miniappPhotoUpload = multer({
   },
 })
 
+/** Пишет пользовательский 500 в журнал. Не бросает. */
+function noteApiFailure(req: express.Request, statusCode: number, body: unknown): void {
+  if (statusCode < 500 || req.path === '/client-error') {
+    return
+  }
+  let errorText = `HTTP ${statusCode}`
+  if (isRecord(body) && body.error != null) {
+    errorText = String(body.error)
+  }
+  let chatId: string | undefined
+  if (typeof req.query.chat_id === 'string') {
+    chatId = req.query.chat_id
+  } else if (isRecord(req.body) && (typeof req.body.chat_id === 'string' || typeof req.body.chat_id === 'number')) {
+    chatId = String(req.body.chat_id)
+  }
+  let postId: string | undefined
+  const paramPostId = req.params.postId
+  if (typeof paramPostId === 'string' && paramPostId) {
+    postId = paramPostId
+  } else if (isRecord(req.body) && (typeof req.body.post_id === 'string' || typeof req.body.post_id === 'number')) {
+    postId = String(req.body.post_id)
+  }
+  const platformHeader = req.header('x-miniapp-platform')
+  recordUserIncident({
+    source: 'api',
+    route: `${req.method} /api${req.path}`,
+    rawError: errorText,
+    userMessage: 'Сервис временно недоступен. Попробуйте чуть позже.',
+    platform: platformHeader === 'telegram' ? 'telegram' : 'max',
+    chatId,
+    postId,
+  })
+}
+
 /**
  * Express router for Mini App REST API (`/api/...`).
  */
 export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Router {
   const router = express.Router()
   router.use(express.json({ limit: '2mb' }))
+  router.use((req, res, next) => {
+    const originalJson = res.json.bind(res)
+    res.json = ((body?: unknown) => {
+      try {
+        noteApiFailure(req, res.statusCode, body)
+      } catch {
+        /* журнал не должен ломать ответ клиенту */
+      }
+      return originalJson(body)
+    }) as typeof res.json
+    next()
+  })
 
   const uploadLimiter = createRateLimiter({
     name: 'upload-photos',
@@ -809,6 +856,35 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     max: 3,
     key: (req) => String(req.params.postId ?? ''),
     message: 'Пост уже обновляется. Подождите 30 секунд и нажмите ещё раз.',
+  })
+  const clientErrorLimiter = createRateLimiter({
+    name: 'client-error',
+    windowMs: 60_000,
+    max: 20,
+    message: 'Слишком много сообщений об ошибках. Попробуйте позже.',
+  })
+
+  router.post('/client-error', clientErrorLimiter, (req, res) => {
+    try {
+      const body = isRecord(req.body) ? req.body : {}
+      const message = typeof body.message === 'string' ? body.message : ''
+      if (message.trim()) {
+        const context = typeof body.context === 'string' ? body.context : 'client'
+        const path = typeof body.route === 'string' ? body.route : ''
+        recordUserIncident({
+          source: 'miniapp',
+          route: `miniapp:${context}${path ? ` ${path}` : ''}`,
+          rawError: message,
+          userMessage: typeof body.user_message === 'string' ? body.user_message : null,
+          platform: body.platform === 'telegram' ? 'telegram' : 'max',
+          chatId: typeof body.chat_id === 'string' || typeof body.chat_id === 'number' ? String(body.chat_id) : null,
+          postId: typeof body.post_id === 'string' || typeof body.post_id === 'number' ? String(body.post_id) : null,
+        })
+      }
+    } catch {
+      /* beacon не должен отвечать ошибкой */
+    }
+    res.status(204).end()
   })
 
   router.get('/config', (_req, res) => {

@@ -197,10 +197,64 @@
       'NetworkError': 'Нет связи с сервером. Проверьте интернет.',
     }
 
-    function logMiniappError(context, raw) {
+    function incidentText(raw) {
+      if (raw == null) return ''
+      if (typeof raw === 'string') return raw
+      if (typeof raw === 'object') {
+        if (raw.message) return String(raw.message)
+        if (raw.status) {
+          return 'HTTP ' + raw.status + (raw.snippet ? ' ' + String(raw.snippet) : '')
+        }
+        try {
+          return JSON.stringify(raw)
+        } catch (e) {
+          return ''
+        }
+      }
+      return String(raw)
+    }
+
+    function reportClientIncident(context, raw, userMessage) {
+      try {
+        var message = incidentText(raw).replace(/\s+/g, ' ').trim().slice(0, 300)
+        if (!message) return
+        var key = String(context || '') + '|' + message.slice(0, 120)
+        var now = Date.now()
+        if (!window.__incidentDedupe) window.__incidentDedupe = {}
+        if (window.__incidentDedupe[key] && now - window.__incidentDedupe[key] < 60000) return
+        window.__incidentDedupe[key] = now
+        var path = ''
+        try {
+          path = String(location.pathname || '').slice(0, 120)
+        } catch (ePath) {}
+        var payload = JSON.stringify({
+          context: String(context || 'client').slice(0, 40),
+          message: message,
+          user_message: userMessage ? String(userMessage).slice(0, 200) : '',
+          route: path,
+          platform: isMiniappTelegramRuntime() ? 'telegram' : 'max',
+        })
+        var url = apiUrl('/api/client-error')
+        if (navigator.sendBeacon) {
+          var blob = new Blob([payload], { type: 'application/json' })
+          if (navigator.sendBeacon(url, blob)) return
+        }
+        fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload,
+          keepalive: true,
+        }).catch(function () {})
+      } catch (eReport) {}
+    }
+
+    function logMiniappError(context, raw, userMessage) {
       if (raw != null && String(raw).trim() !== '') {
         console.warn('[miniapp]' + (context ? ' ' + context + ':' : ''), raw)
       }
+      try {
+        reportClientIncident(context, raw, userMessage)
+      } catch (eLog) {}
     }
 
     function isTechnicalErrorMessage(msg) {
@@ -246,7 +300,7 @@
       }
 
       if (isTechnicalErrorMessage(msg)) {
-        logMiniappError('sanitized', msg)
+        logMiniappError('sanitized', msg, fb)
         return fb
       }
 
@@ -256,8 +310,17 @@
     function showBootError(message, fallback) {
       var el = document.getElementById('miniappBootError')
       if (!el) return
-      logMiniappError('boot', message)
-      el.textContent = formatUserError(message, fallback || 'Не удалось загрузить приложение. Закройте и откройте снова из бота.')
+      console.warn('[miniapp] boot:', message)
+      var shown = formatUserError(
+        message,
+        fallback || 'Не удалось загрузить приложение. Закройте и откройте снова из бота.',
+      )
+      if (!isTechnicalErrorMessage(incidentText(message))) {
+        try {
+          reportClientIncident('boot', message, shown)
+        } catch (eBoot) {}
+      }
+      el.textContent = shown
       el.classList.remove('hidden')
     }
 
@@ -5136,7 +5199,7 @@
             hideBootError()
             return
           }
-          logMiniappError('preflight', e)
+          console.warn('[miniapp] preflight:', e)
           showBootError(
             e,
             'Медленная связь с сервером. Закройте приложение и откройте снова из бота.'

@@ -38,6 +38,7 @@ import { stateManager } from '../services/stateManager'
 import { buildTelegramNotifyInviteUrlForMaxChannel } from '../services/maxChannelTelegramAdminInvite'
 import { buildBotJoinUrl } from '../utils/deeplink'
 import { logger } from '../utils/logger'
+import { recordUserIncident } from '../services/userIncidentStore'
 
 /** Mini App deeplink (`startapp` → `initDataUnsafe.start_param`). */
 function buildBotStartappUrl(startappPayload: string): string {
@@ -832,6 +833,12 @@ export function registerEventHandlers(bot: Bot): void {
       await sendUser(newUserText, newUserKb)
     } catch (err: unknown) {
       logger.error('bot_started: handler error', err)
+      recordUserIncident({
+        source: 'bot',
+        route: 'bot_started',
+        rawError: err instanceof Error ? err.message : String(err),
+        userMessage: 'Бот не ответил на запуск',
+      })
     }
   })
 
@@ -962,6 +969,12 @@ export function registerEventHandlers(bot: Bot): void {
       }
     } catch (err: unknown) {
       logger.error('message_callback: handler error', err)
+      recordUserIncident({
+        source: 'bot',
+        route: 'message_callback',
+        rawError: err instanceof Error ? err.message : String(err),
+        userMessage: 'Бот не ответил на нажатие кнопки',
+      })
     }
   })
 
@@ -1259,6 +1272,12 @@ export function registerEventHandlers(bot: Bot): void {
     stateManager.deleteState(chatId, user.user_id)
     } catch (err: unknown) {
       logger.error('message_created: handler error', err)
+      recordUserIncident({
+        source: 'bot',
+        route: 'message_created',
+        rawError: err instanceof Error ? err.message : String(err),
+        userMessage: 'Бот не ответил на сообщение',
+      })
     }
   })
 
