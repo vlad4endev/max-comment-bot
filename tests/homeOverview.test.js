@@ -6,6 +6,7 @@ const Database = require('better-sqlite3');
 
 const {
   listPendingMaxBookings,
+  listPendingBookings,
   channelActivityStats,
   resolveSinceIso,
 } = require('../dist/services/homeOverviewService.js');
@@ -15,11 +16,11 @@ const TODAY = '2026-03-10T00:00:00.000Z';
 function makeDb() {
   const db = new Database(':memory:');
   db.exec(`
-    CREATE TABLE posts (post_id TEXT PRIMARY KEY, chat_id INTEGER, text TEXT, photo_url TEXT);
+    CREATE TABLE posts (post_id TEXT PRIMARY KEY, chat_id INTEGER, text TEXT, photo_url TEXT, data TEXT DEFAULT '{}');
     CREATE TABLE comments (comment_id TEXT PRIMARY KEY, post_id TEXT, user_id INTEGER,
       username TEXT, text TEXT, timestamp TEXT, data TEXT, source TEXT DEFAULT 'max');
   `);
-  const addPost = db.prepare('INSERT INTO posts VALUES (?, ?, ?, ?)');
+  const addPost = db.prepare('INSERT INTO posts (post_id, chat_id, text, photo_url) VALUES (?, ?, ?, ?)');
   const add = db.prepare(
     'INSERT INTO comments (comment_id, post_id, user_id, username, text, timestamp, data, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
   );
@@ -81,7 +82,7 @@ test('resolveSinceIso clamps the client-provided midnight', () => {
 
 test('an admin of several channels sees only those channels, never others', () => {
   const db = makeDb();
-  db.prepare("INSERT INTO posts VALUES ('p9', -300, 'Третий канал', NULL)").run();
+  db.prepare("INSERT INTO posts (post_id, chat_id, text, photo_url) VALUES ('p9', -300, 'Третий канал', NULL)").run();
   db.prepare(
     "INSERT INTO comments (comment_id, post_id, user_id, username, text, timestamp, data, source) VALUES ('c9', 'p9', 9, 'Третий', 'Беру', '2026-03-10T13:00:00.000Z', '{}', 'max')",
   ).run();
@@ -89,4 +90,33 @@ test('an admin of several channels sees only those channels, never others', () =
   assert.deepEqual(ids([-100, -200]), ['c1', 'c5']);
   assert.deepEqual(ids([-300]), ['c9']);
   assert.ok(!ids([-100, -200]).includes('c9'));
+});
+
+test('telegram bookings: first unanswered Telegram comment under a post, scoped by TG channel', () => {
+  const db = makeDb();
+  db.prepare('UPDATE posts SET data = ? WHERE post_id = ?').run(JSON.stringify({ tg_channel_id: '-1001' }), 'p3');
+  db.prepare('UPDATE posts SET data = ? WHERE post_id = ?').run(JSON.stringify({ tg_channel_id: '-1002' }), 'p4');
+  const add = db.prepare(
+    'INSERT INTO comments (comment_id, post_id, user_id, username, text, timestamp, data, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  );
+  db.prepare("INSERT INTO posts (post_id, chat_id, text, photo_url, data) VALUES ('p7', -100, 'Лампа', NULL, '{\"tg_channel_id\":\"-1001\"}')").run();
+  db.prepare("INSERT INTO posts (post_id, chat_id, text, photo_url) VALUES ('p8', -100, 'Ваза', NULL)").run();
+  add.run('t1', 'p7', 20, 'Нина', 'Беру в тг', '2026-03-10T13:00:00.000Z', '{}', 'telegram');
+  add.run('t2', 'p8', 21, 'Лёва', 'Отвечено в тг', '2026-03-10T13:10:00.000Z', JSON.stringify({ answered_in_telegram: true }), 'telegram');
+
+  const all = listPendingBookings([-100], TODAY, { source: 'telegram' }, db);
+  assert.deepEqual(all.map((b) => b.comment_id).sort(), ['c3', 'c4a', 't1'].sort());
+  assert.ok(all.every((b) => b.source === 'telegram'));
+
+  const scoped = listPendingBookings(
+    [-100],
+    TODAY,
+    { source: 'telegram', tgChannelIds: new Set(['-1001']) },
+    db,
+  );
+  assert.deepEqual(scoped.map((b) => b.comment_id).sort(), ['c3', 't1'].sort());
+  assert.equal(scoped.find((b) => b.comment_id === 'c3').tg_channel_id, '-1001');
+
+  const max = listPendingBookings([-100], TODAY, {}, db);
+  assert.deepEqual(max.map((b) => b.comment_id), ['c1']);
 });

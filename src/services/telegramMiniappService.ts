@@ -1,5 +1,6 @@
 import { telegramAxios as axios } from '../utils/telegramAxios'
 import type { Bot } from '@maxhub/max-bot-api'
+import pLimit from 'p-limit'
 
 import { integrationsStore } from './integrationsStore'
 import { resolveTelegramBotToken } from './resolveTelegramBotToken'
@@ -18,6 +19,8 @@ import { telegramChannelRegistry } from './telegramChannelRegistry'
 import { commentStore } from './commentStore'
 import { postStore } from './postStore'
 import { subscriberStore } from './subscriberStore'
+import { saveTgPhotoToMiniappUploads } from './telegramCommentMedia'
+import { getDb } from '../db/database'
 import { ensureAdminPanelStateLoaded, listTgChainsSync } from '../api/adminPanelState'
 import { completeAccountPairingFromTelegram } from './accountPairingService'
 import { buildTelegramBotJoinUrl, isTelegramAccountPairStartPayload } from '../utils/telegramDeeplink'
@@ -52,8 +55,14 @@ const TG_API = 'https://api.telegram.org/bot'
 
 /** Same ballpark as Max miniapp admin-channels cache — keeps TG home snappy. */
 const TG_MINIAPP_CHANNELS_TTL_SEC = 120
+const TG_MINIAPP_CHANNELS_STALE_TTL_SEC = 7 * 24 * 3600
 const TG_DISCOVERY_TTL_SEC = 60
-const TG_ADMIN_CHECK_TTL_SEC = 90
+const TG_ADMINS_TTL_SEC = 180
+const TG_ADMINS_STALE_TTL_SEC = 24 * 3600
+const TG_ADMINS_FETCH_TIMEOUT_MS = 8_000
+const TG_LIVE_META_TTL_SEC = 15 * 60
+const TG_LIVE_META_FAIL_TTL_SEC = 60
+const TG_AVATAR_TTL_SEC = 7 * 24 * 3600
 
 export interface TelegramMiniappChannelWire {
   chat_id: string
@@ -62,11 +71,15 @@ export interface TelegramMiniappChannelWire {
   avatar_url: string | null
   status: 'pending' | 'active'
   platform: 'telegram'
+  /** Количество администраторов-людей (без ботов) по данным getChatAdministrators. */
+  admins_count: number | null
 }
 
 type TelegramMiniappChannelsPayload = {
   channels: TelegramMiniappChannelWire[]
   bot_username: string
+  /** Ответ отдан из устаревшего кэша, свежие данные считаются в фоне. */
+  stale?: boolean
 }
 
 const listChannelsInFlight = new Map<number, Promise<TelegramMiniappChannelsPayload>>()
@@ -75,8 +88,16 @@ function tgChannelsCacheKey(telegramUserId: number): string {
   return `miniapp:tg-channels:${telegramUserId}`
 }
 
-function tgAdminCheckCacheKey(chatId: string, telegramUserId: number): string {
-  return `miniapp:tg-admin:${chatId}:${telegramUserId}`
+function tgChannelsStaleCacheKey(telegramUserId: number): string {
+  return `miniapp:tg-channels-stale:${telegramUserId}`
+}
+
+function tgAdminsCacheKey(chatId: string): string {
+  return `miniapp:tg-admins:${chatId}`
+}
+
+function tgAdminsStaleCacheKey(chatId: string): string {
+  return `miniapp:tg-admins-stale:${chatId}`
 }
 
 export async function invalidateTelegramMiniappChannelsCache(
@@ -85,6 +106,7 @@ export async function invalidateTelegramMiniappChannelsCache(
   if (telegramUserId != null) {
     listChannelsInFlight.delete(telegramUserId)
     await cacheDelete(tgChannelsCacheKey(telegramUserId))
+    await cacheDelete(tgChannelsStaleCacheKey(telegramUserId))
   }
 }
 
@@ -256,6 +278,79 @@ export async function handleTelegramBotStartWelcome(
   })
 }
 
+/** Снимок администраторов TG-канала: id людей (без ботов) и создатель. */
+interface TelegramAdminSnapshot {
+  ids: number[]
+  creator_id: number | null
+}
+
+const adminSnapshotInFlight = new Map<string, Promise<TelegramAdminSnapshot | null>>()
+
+/** Бросает при сетевой/API-ошибке: сбой не должен превращаться в «вы не админ» и кэшироваться. */
+async function fetchTelegramAdminSnapshot(
+  token: string,
+  channelChatId: string,
+): Promise<TelegramAdminSnapshot> {
+  const { data } = await axios.get<{
+    ok: boolean
+    result?: Array<{
+      status?: string
+      user?: { id?: number; is_bot?: boolean }
+    }>
+  }>(`${TG_API}${token}/getChatAdministrators`, {
+    params: { chat_id: channelChatId },
+    timeout: TG_ADMINS_FETCH_TIMEOUT_MS,
+  })
+  if (!data.ok || !Array.isArray(data.result)) {
+    throw new Error('getChatAdministrators not ok')
+  }
+  const ids: number[] = []
+  let creator: number | null = null
+  for (const row of data.result) {
+    const id = row.user?.id
+    if (typeof id !== 'number' || row.user?.is_bot === true) continue
+    ids.push(id)
+    if (row.status === 'creator') creator = id
+  }
+  return { ids, creator_id: creator }
+}
+
+/**
+ * Администраторы канала с кэшем 3 мин и «вечной» резервной копией: при сбое Telegram API
+ * отдаём последнюю известную картину, а не пустой список.
+ */
+async function getTelegramAdminSnapshotCached(
+  token: string,
+  channelChatId: string,
+): Promise<TelegramAdminSnapshot | null> {
+  const fresh = await cacheGetJson<TelegramAdminSnapshot>(tgAdminsCacheKey(channelChatId))
+  if (fresh) {
+    return fresh
+  }
+  const running = adminSnapshotInFlight.get(channelChatId)
+  if (running) {
+    return running
+  }
+  const task = (async (): Promise<TelegramAdminSnapshot | null> => {
+    try {
+      const snap = await fetchTelegramAdminSnapshot(token, channelChatId)
+      await cacheSetJson(tgAdminsCacheKey(channelChatId), snap, TG_ADMINS_TTL_SEC)
+      await cacheSetJson(tgAdminsStaleCacheKey(channelChatId), snap, TG_ADMINS_STALE_TTL_SEC)
+      return snap
+    } catch (err: unknown) {
+      logger.warn('telegram miniapp: getChatAdministrators failed, using last known', {
+        channelChatId,
+        err: err instanceof Error ? err.message : String(err),
+      })
+      return cacheGetJson<TelegramAdminSnapshot>(tgAdminsStaleCacheKey(channelChatId))
+    } finally {
+      adminSnapshotInFlight.delete(channelChatId)
+    }
+  })()
+  adminSnapshotInFlight.set(channelChatId, task)
+  return task
+}
+
 async function isTelegramChannelAdmin(
   token: string,
   channelChatId: string,
@@ -265,16 +360,20 @@ async function isTelegramChannelAdmin(
   return admins.some((a) => a.userId === telegramUserId)
 }
 
-async function isTelegramChannelAdminCached(
+async function resolveTelegramChannelAdminState(
   token: string,
   channelChatId: string,
   telegramUserId: number,
-): Promise<boolean> {
-  return cacheGetOrCompute(
-    tgAdminCheckCacheKey(channelChatId, telegramUserId),
-    TG_ADMIN_CHECK_TTL_SEC,
-    () => isTelegramChannelAdmin(token, channelChatId, telegramUserId),
-  )
+): Promise<{ isAdmin: boolean; adminsCount: number | null }> {
+  const snap = await getTelegramAdminSnapshotCached(token, channelChatId)
+  if (snap) {
+    return { isAdmin: snap.ids.includes(telegramUserId), adminsCount: snap.ids.length }
+  }
+  // Telegram недоступен и резервной копии нет: доверяем персональной привязке к каналу.
+  return {
+    isAdmin: telegramChannelNotifyLinkStore.isLinked(telegramUserId, channelChatId),
+    adminsCount: null,
+  }
 }
 
 /** Heavy TG Bot API discovery — throttled so home/stats/links don't all re-run getUpdates.
@@ -449,7 +548,7 @@ export async function registerTelegramChannelByKeyForMiniappUser(
     notify: false,
   })
 
-  await cacheDelete(tgAdminCheckCacheKey(resolved.chatId, telegramUserId))
+  await cacheDelete(tgAdminsCacheKey(resolved.chatId))
   await invalidateTelegramMiniappChannelsCache(telegramUserId)
 
   const fresh = telegramChannelRegistry.getChannel(resolved.chatId)
@@ -460,6 +559,7 @@ export async function registerTelegramChannelByKeyForMiniappUser(
     avatar_url: null,
     status: fresh?.bot_is_admin ? 'active' : 'pending',
     platform: 'telegram',
+    admins_count: null,
   }
 }
 
@@ -486,6 +586,7 @@ async function computeTelegramMiniappChannelsForUser(
       })
   }
 
+  const discussionChatIds = collectTelegramDiscussionChatIds()
   const candidates = collectTelegramMiniappChannelCandidateIds(telegramUserId)
   const seen = new Set<string>()
   const uniqueIds: string[] = []
@@ -495,19 +596,24 @@ async function computeTelegramMiniappChannelsForUser(
     const row = telegramChannelRegistry.getChannel(chatId)
     const type = row?.type ?? 'channel'
     if (type !== 'channel' && type !== 'supergroup') continue
+    // Чат обсуждений канала — не отдельный канал пользователя.
+    if (discussionChatIds.has(chatId)) continue
     uniqueIds.push(chatId)
   }
 
+  const limit = pLimit(6)
   const adminFlags = await Promise.all(
-    uniqueIds.map(async (chatId) => ({
-      chatId,
-      isAdmin: await isTelegramChannelAdminCached(token, chatId, telegramUserId),
-    })),
+    uniqueIds.map((chatId) =>
+      limit(async () => ({
+        chatId,
+        ...(await resolveTelegramChannelAdminState(token, chatId, telegramUserId)),
+      })),
+    ),
   )
 
   const channels: TelegramMiniappChannelWire[] = []
   const toReconcile: string[] = []
-  for (const { chatId, isAdmin } of adminFlags) {
+  for (const { chatId, isAdmin, adminsCount } of adminFlags) {
     if (!isAdmin) continue
     toReconcile.push(chatId)
     const row = telegramChannelRegistry.getChannel(chatId)
@@ -518,6 +624,7 @@ async function computeTelegramMiniappChannelsForUser(
       avatar_url: null,
       status: row?.bot_is_admin ? 'active' : 'pending',
       platform: 'telegram',
+      admins_count: adminsCount,
     })
   }
 
@@ -535,6 +642,37 @@ async function computeTelegramMiniappChannelsForUser(
   return { channels, bot_username: 'commentvmax_bot' }
 }
 
+/**
+ * ID чатов обсуждений каналов (из связок и сопоставлений постов), которые не являются
+ * самостоятельным каналом-источником ни в одной связке.
+ */
+function collectTelegramDiscussionChatIds(): Set<string> {
+  const discussion = new Set<string>()
+  const sources = new Set<string>()
+  for (const chain of listTgChainsSync()) {
+    const src = chain.tg_channel_id?.trim()
+    if (src) sources.add(src)
+    const disc = chain.tg_discussion_chat_id?.trim()
+    if (disc && isNumericTelegramChatId(disc)) discussion.add(disc)
+  }
+  try {
+    const rows = getDb()
+      .prepare(
+        'SELECT DISTINCT tg_thread_chat_id AS id FROM post_comment_mapping WHERE tg_thread_chat_id IS NOT NULL AND tg_thread_chat_id != 0',
+      )
+      .all() as Array<{ id: number }>
+    for (const row of rows) {
+      discussion.add(String(row.id))
+    }
+  } catch (err: unknown) {
+    logger.warn('telegram miniapp: discussion chat lookup failed', { err })
+  }
+  for (const src of sources) {
+    discussion.delete(src)
+  }
+  return discussion
+}
+
 export async function listTelegramMiniappChannelsForUser(
   telegramUserId: number,
   options?: { forceRefresh?: boolean },
@@ -545,32 +683,131 @@ export async function listTelegramMiniappChannelsForUser(
   }
 
   const cacheKey = tgChannelsCacheKey(telegramUserId)
+  const startCompute = (): Promise<TelegramMiniappChannelsPayload> => {
+    const compute = (async () => {
+      const payload = await computeTelegramMiniappChannelsForUser(token, telegramUserId, options)
+      await cacheSetJson(cacheKey, payload, TG_MINIAPP_CHANNELS_TTL_SEC)
+      await cacheSetJson(
+        tgChannelsStaleCacheKey(telegramUserId),
+        payload,
+        TG_MINIAPP_CHANNELS_STALE_TTL_SEC,
+      )
+      return payload
+    })()
+    if (!options?.forceRefresh) {
+      listChannelsInFlight.set(telegramUserId, compute)
+    }
+    const clear = () => {
+      if (listChannelsInFlight.get(telegramUserId) === compute) {
+        listChannelsInFlight.delete(telegramUserId)
+      }
+    }
+    compute.then(clear, clear)
+    return compute
+  }
+
   if (!options?.forceRefresh) {
     const cached = await cacheGetJson<TelegramMiniappChannelsPayload>(cacheKey)
     if (cached) {
       return cached
     }
     const inFlight = listChannelsInFlight.get(telegramUserId)
+    // Stale-while-revalidate: открытие приложения не ждёт Telegram API, если есть прошлый ответ.
+    const stale = await cacheGetJson<TelegramMiniappChannelsPayload>(
+      tgChannelsStaleCacheKey(telegramUserId),
+    )
+    if (stale) {
+      if (!inFlight) {
+        startCompute().catch((err: unknown) => {
+          logger.warn('telegram miniapp: background channels refresh failed', {
+            telegramUserId,
+            err: err instanceof Error ? err.message : String(err),
+          })
+        })
+      }
+      return { ...stale, stale: true }
+    }
     if (inFlight) {
       return inFlight
     }
   }
 
-  const compute = (async () => {
-    const payload = await computeTelegramMiniappChannelsForUser(token, telegramUserId, options)
-    await cacheSetJson(cacheKey, payload, TG_MINIAPP_CHANNELS_TTL_SEC)
-    return payload
-  })()
+  return startCompute()
+}
 
-  if (!options?.forceRefresh) {
-    listChannelsInFlight.set(telegramUserId, compute)
+export interface TelegramChannelLiveMeta {
+  subscribers: number | null
+  avatar_url: string | null
+}
+
+async function fetchTelegramChannelLiveMeta(
+  token: string,
+  chatId: string,
+): Promise<TelegramChannelLiveMeta> {
+  const [chatRes, countRes] = await Promise.allSettled([
+    axios.get<{
+      ok: boolean
+      result?: { photo?: { small_file_id?: string; small_file_unique_id?: string } }
+    }>(`${TG_API}${token}/getChat`, { params: { chat_id: chatId }, timeout: 8_000 }),
+    axios.get<{ ok: boolean; result?: number }>(`${TG_API}${token}/getChatMemberCount`, {
+      params: { chat_id: chatId },
+      timeout: 8_000,
+    }),
+  ])
+
+  let subscribers: number | null = null
+  if (countRes.status === 'fulfilled') {
+    const n = countRes.value.data.result
+    if (countRes.value.data.ok && typeof n === 'number' && Number.isFinite(n) && n >= 0) {
+      subscribers = n
+    }
+  }
+
+  let avatarUrl: string | null = null
+  if (chatRes.status === 'fulfilled' && chatRes.value.data.ok) {
+    const photo = chatRes.value.data.result?.photo
+    const fileId = photo?.small_file_id
+    const uniqueId = photo?.small_file_unique_id ?? fileId
+    if (fileId && uniqueId) {
+      const avatarKey = `miniapp:tg-avatar:${chatId}:${uniqueId}`
+      avatarUrl = await cacheGetJson<string>(avatarKey)
+      if (!avatarUrl) {
+        avatarUrl = await saveTgPhotoToMiniappUploads(token, fileId)
+        if (avatarUrl) {
+          await cacheSetJson(avatarKey, avatarUrl, TG_AVATAR_TTL_SEC)
+        }
+      }
+    }
+  }
+  if (subscribers === null && chatRes.status === 'rejected' && countRes.status === 'rejected') {
+    throw new Error('telegram meta unavailable')
+  }
+  return { subscribers, avatar_url: avatarUrl }
+}
+
+/** Подписчики и аватар канала: тяжёлые вызовы Bot API, поэтому кэш 15 мин и отдельный запрос с клиента. */
+export async function getTelegramChannelLiveMeta(chatId: string): Promise<TelegramChannelLiveMeta> {
+  const empty: TelegramChannelLiveMeta = { subscribers: null, avatar_url: null }
+  const token = resolveTelegramBotToken()
+  if (!token) {
+    return empty
+  }
+  const key = `miniapp:tg-live-meta:${chatId}`
+  const cached = await cacheGetJson<TelegramChannelLiveMeta>(key)
+  if (cached) {
+    return cached
   }
   try {
-    return await compute
-  } finally {
-    if (listChannelsInFlight.get(telegramUserId) === compute) {
-      listChannelsInFlight.delete(telegramUserId)
-    }
+    const meta = await fetchTelegramChannelLiveMeta(token, chatId)
+    await cacheSetJson(key, meta, TG_LIVE_META_TTL_SEC)
+    return meta
+  } catch (err: unknown) {
+    logger.warn('telegram miniapp: live meta failed', {
+      chatId,
+      err: err instanceof Error ? err.message : String(err),
+    })
+    await cacheSetJson(key, empty, TG_LIVE_META_FAIL_TTL_SEC)
+    return empty
   }
 }
 

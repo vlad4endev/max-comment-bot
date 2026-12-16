@@ -1776,7 +1776,9 @@
           var subs =
             typeof ch.subscribers === 'number'
               ? 'подписчики: ' + ch.subscribers
-              : 'подписчики: —'
+              : inTelegram
+                ? 'Telegram-канал'
+                : 'подписчики: —'
           var dotClass = ch.status === 'pending' ? 'pending' : 'active'
           var avUrl =
             ch.avatar_url && String(ch.avatar_url).trim()
@@ -1831,7 +1833,9 @@
             '<button type="button" class="ch-admins-toggle" aria-expanded="false">' +
             '<span class="ch-admins-toggle-ic">' + miniIcon('users') + '</span>' +
             '<span class="ch-admins-toggle-text">Администраторы</span>' +
-            '<span class="ch-admins-count"></span>' +
+            '<span class="ch-admins-count">' +
+            (typeof ch.admins_count === 'number' && ch.admins_count > 0 ? esc(String(ch.admins_count)) : '') +
+            '</span>' +
             '<span class="ch-admins-toggle-add">' + miniIcon('plus') + 'Добавить</span>' +
             '<span class="ch-admins-toggle-chev">' + miniIcon('chevronRight') + '</span>' +
             '</button>' +
@@ -1879,7 +1883,7 @@
         if (!bookingsCache.length) {
           host.innerHTML =
             '<div class="booking-empty">' + miniIcon('checkCircle') +
-            '<strong>Все брони обработаны</strong>Новые брони из MAX появятся здесь.</div>'
+            '<strong>Все брони обработаны</strong>Новые брони из ' + (inTelegram ? 'Telegram' : 'MAX') + ' появятся здесь.</div>'
           return
         }
         var shown = bookingsExpanded ? bookingsCache : bookingsCache.slice(0, 3)
@@ -1898,7 +1902,7 @@
                 '<div class="booking-head">' +
                 '<div class="booking-av">' + avInner + '</div>' +
                 '<div class="booking-who"><div class="booking-name">' + esc(b.username || 'Клиент') + '</div>' +
-                '<div class="booking-meta">в ' + esc(bookingTimeLabel(b.timestamp)) + '</div></div>' +
+                '<div class="booking-meta">в ' + esc(bookingTimeLabel(b.timestamp)) + (b.source === 'telegram' ? ' · Telegram' : '') + '</div></div>' +
                 '<span class="booking-wait' + (wait.late ? ' late' : '') + '">ждёт ' + esc(wait.text) + '</span>' +
                 '</div>' +
                 '<p class="booking-text">' + esc(b.text || (b.photo_count ? 'Фото' : '…')) + '</p>' +
@@ -1936,14 +1940,18 @@
       }
 
       function loadPendingBookings(apiUid) {
-        if (apiUid == null || inTelegram || isStaleHomeBoot()) return
+        if (apiUid == null || isStaleHomeBoot()) return
         var host = document.getElementById('homeBookingsList')
         showHomeSection('homeBookingsBlock', true)
+        var bookingsSub = document.getElementById('homeBookingsSub')
+        if (bookingsSub && inTelegram) {
+          bookingsSub.textContent = 'Сегодня, из Telegram. Комментарии, оставленные в MAX, не учитываются.'
+        }
         if (host && !bookingsCache.length) {
           host.innerHTML = '<div class="booking-skeleton"></div><div class="booking-skeleton"></div>'
         }
         bindBookingActions()
-        apiFetch('/api/pending-bookings?user_id=' + encodeURIComponent(String(apiUid)) + sinceQs(), {
+        apiFetch('/api/pending-bookings?user_id=' + encodeURIComponent(String(apiUid)) + platformQs + sinceQs(), {
           headers: homeApiHeaders(false),
         })
           .then(function (r) {
@@ -1957,11 +1965,56 @@
               return
             }
             renderBookings(data || {})
+            writeHomeCache('bookings', apiUid, data || {})
           })
           .catch(function () {
             if (isStaleHomeBoot()) return
+            if (host && bookingsCache.length) return
             if (host) host.innerHTML = '<div class="booking-empty">Не удалось загрузить брони. Потяните вниз и попробуйте ещё раз.</div>'
           })
+      }
+
+      var lastChannelsStale = false
+
+      var HOME_CACHE_TTL_MS = 24 * 3600 * 1000
+      function homeCacheKey(kind, apiUid) {
+        return 'cb:home:' + kind + ':' + apiUid
+      }
+      /** Telegram-WebView медленно ходит к серверу: показываем прошлый снимок сразу и обновляем поверх. */
+      function readHomeCache(kind, apiUid) {
+        if (!inTelegram || apiUid == null) return null
+        try {
+          var raw = window.localStorage.getItem(homeCacheKey(kind, apiUid))
+          if (!raw) return null
+          var rec = JSON.parse(raw)
+          if (!rec || !rec.d || Date.now() - rec.t > HOME_CACHE_TTL_MS) return null
+          if (kind === 'bookings' && rec.day !== startOfTodayIso()) return null
+          return rec.d
+        } catch (e) {
+          return null
+        }
+      }
+      function writeHomeCache(kind, apiUid, data) {
+        if (!inTelegram || apiUid == null || !data) return
+        try {
+          window.localStorage.setItem(
+            homeCacheKey(kind, apiUid),
+            JSON.stringify({ t: Date.now(), day: startOfTodayIso(), d: data })
+          )
+        } catch (e) {}
+      }
+      function paintHomeFromCache(apiUid) {
+        var channelsSnap = readHomeCache('channels', apiUid)
+        if (!channelsSnap || !Array.isArray(channelsSnap.channels)) return
+        applyHomeChannelsData(channelsSnap)
+        if (channelsSnap.channels.length) {
+          var bookingsSnap = readHomeCache('bookings', apiUid)
+          if (bookingsSnap && Array.isArray(bookingsSnap.items)) {
+            showHomeSection('homeBookingsBlock', true)
+            bindBookingActions()
+            renderBookings(bookingsSnap)
+          }
+        }
       }
 
       function reloadHomeChannels(apiUid) {
@@ -1976,8 +2029,10 @@
           })
           .then(function (data) {
             if (isStaleHomeBoot()) return data
+            lastChannelsStale = data && data.stale === true
             applyHomeChannelsData(data)
-            if ((data.channels || []).length && !inTelegram) {
+            writeHomeCache('channels', apiUid, data)
+            if ((data.channels || []).length) {
               loadPendingBookings(apiUid)
             } else {
               showHomeSection('homeBookingsBlock', false)
@@ -2055,6 +2110,7 @@
         }
       }
 
+      paintHomeFromCache(uid)
       reloadHomeChannels(uid)
         .then(function () {
           if (isStaleHomeBoot()) return;
@@ -2066,13 +2122,24 @@
             )
             showChannelLinkOverlay('tg')
           }
-          // After background TG discovery finishes, refresh once so first open matches Max reliability.
-          if (useTelegramPlatform) {
-            window.setTimeout(function () {
-              if (isStaleHomeBoot()) return
-              reloadHomeChannels(uid).catch(function () {})
-              loadChannelLinks(uid)
-            }, 2800)
+          // Server answered from its stale snapshot (or found nothing yet) while Telegram discovery
+          // runs in the background: re-read a couple of times, then stop.
+          if (useTelegramPlatform && (lastChannelsStale || !channelsCache.length)) {
+            var followUps = [3500, 9000]
+            var runFollowUp = function () {
+              var delay = followUps.shift()
+              if (delay == null) return
+              window.setTimeout(function () {
+                if (isStaleHomeBoot()) return
+                reloadHomeChannels(uid)
+                  .then(function () {
+                    loadChannelLinks(uid)
+                    if (lastChannelsStale || !channelsCache.length) runFollowUp()
+                  })
+                  .catch(function () {})
+              }, delay)
+            }
+            runFollowUp()
           }
         })
         .catch(function () {
@@ -2082,7 +2149,7 @@
 
       wireTelegramChannelManualRegister(uid)
 
-      if (!inTelegram) {
+      {
         var refreshBookings = function () {
           if (isStaleHomeBoot() || document.hidden) return
           var block = document.getElementById('homeBookingsBlock')
