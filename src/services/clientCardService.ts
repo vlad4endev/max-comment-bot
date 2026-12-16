@@ -37,6 +37,8 @@ interface ActivityRow {
   text: string
   timestamp: string
   data: string
+  /** `comments.source` column (telegram / vk / max); null on legacy rows. */
+  source: string | null
   post_text: string | null
   post_photo_url: string | null
   first_comment_id: string | null
@@ -72,7 +74,7 @@ export function buildClientCardActivity(
 ): ClientCardActivity {
   const rows = db
     .prepare(
-      `SELECT c.comment_id, c.post_id, c.username, c.text, c.timestamp, c.data,
+      `SELECT c.comment_id, c.post_id, c.username, c.text, c.timestamp, c.data, c.source,
               p.text AS post_text, p.photo_url AS post_photo_url,
               (SELECT c2.comment_id FROM comments c2
                  WHERE c2.post_id = c.post_id
@@ -101,7 +103,7 @@ export function buildClientCardActivity(
       lastAvatar = data.avatar_url.trim()
     }
     if (source === null) {
-      const s = data.source
+      const s = row.source ?? data.source
       source = s === 'telegram' || s === 'vk' ? s : 'max'
     }
     if (firstSeen === null || row.timestamp < firstSeen) {

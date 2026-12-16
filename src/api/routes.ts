@@ -33,6 +33,11 @@ import { commentStore } from '../services/commentStore'
 import { subscriberStore } from '../services/subscriberStore'
 import { clientContactStore } from '../services/clientContactStore'
 import { buildClientCardActivity } from '../services/clientCardService'
+import {
+  channelActivityStats,
+  listPendingMaxBookings,
+  resolveSinceIso,
+} from '../services/homeOverviewService'
 import { notifyUserAboutMiniappReply, syncAdminCommentNotification } from '../services/notificationService'
 import { notifyAdminsAboutNewComment } from '../services/commentAdminNotify'
 import { syncTelegramAdminCommentNotification } from '../services/telegramAdminNotificationService'
@@ -539,6 +544,27 @@ function isChannelAdminFromSnapshot(userId: number, channelChatId: number): bool
     }
   }
   return false
+}
+
+const MINIAPP_CHANNEL_OWNER_TTL_SEC = 300
+
+/** True when the user created (owns) the MAX channel. Snapshot first, live membership as fallback. */
+async function isUserOwnerOfChannel(bot: Bot, channelChatId: number, userId: number): Promise<boolean> {
+  const targetAbs = Math.abs(channelChatId)
+  const fromSnapshot = channelSubscriberSnapshotStore
+    .listMembersForUser(userId)
+    .find((m) => Math.abs(m.channel_chat_id) === targetAbs)
+  if (fromSnapshot?.is_owner) {
+    return true
+  }
+  return cacheGetOrCompute(`miniapp:channel-owner:${targetAbs}:${userId}`, MINIAPP_CHANNEL_OWNER_TTL_SEC, async () => {
+    try {
+      const { members } = await bot.api.getChatMembers(channelChatId, { user_ids: [userId] })
+      return members.find((m) => m.user_id === userId)?.is_owner === true
+    } catch {
+      return false
+    }
+  })
 }
 
 async function isUserAdminOfChannel(
@@ -1205,6 +1231,60 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     }
   })
 
+  /** Admin home: today's unanswered bookings made in MAX (Telegram/VK-synced comments are excluded). */
+  router.get('/pending-bookings', async (req, res) => {
+    const claimedUserId = parsePositiveInt(req.query.user_id)
+    if (!claimedUserId) {
+      res.status(400).json({ error: 'missing or invalid user_id' })
+      return
+    }
+    const userId = gateMiniappActor(req, res, { route: 'GET /pending-bookings', claimedUserId })
+    if (userId === null) {
+      return
+    }
+    if (isTelegramMiniappPlatform(req)) {
+      res.json({ supported: false, total: 0, items: [] })
+      return
+    }
+    try {
+      const adminChannelIds = await listChannelChatIdsWhereUserIsAdminCached(deps.bot, userId)
+      const all = listPendingMaxBookings(adminChannelIds, resolveSinceIso(req.query.since))
+      const items = all.slice(0, 100)
+
+      const missingByChat = new Map<number, number[]>()
+      for (const b of items) {
+        if (!b.avatar_url) {
+          const list = missingByChat.get(b.chat_id) ?? []
+          list.push(b.user_id)
+          missingByChat.set(b.chat_id, list)
+        }
+      }
+      const avatars = new Map<number, string>()
+      await Promise.all(
+        [...missingByChat.entries()].map(async ([chatId, ids]) => {
+          const found = await resolveMemberAvatarUrls(deps.bot, chatId, ids)
+          for (const [uid, url] of found) {
+            avatars.set(uid, url)
+          }
+        }),
+      )
+
+      res.setHeader('Cache-Control', 'private, no-store')
+      res.json({
+        supported: true,
+        total: all.length,
+        items: items.map((b) => ({
+          ...b,
+          avatar_url: b.avatar_url ?? avatars.get(b.user_id) ?? null,
+          channel_title: channelRegistry.getChannel(b.chat_id)?.title ?? null,
+        })),
+      })
+    } catch (err: unknown) {
+      logger.error('GET /api/pending-bookings failed', { userId, err })
+      res.status(500).json({ error: 'internal error' })
+    }
+  })
+
   router.get('/channels', async (req, res) => {
     const userId = parsePositiveInt(req.query.user_id)
     if (!userId) {
@@ -1227,6 +1307,12 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     try {
       const adminChannelIds = await listChannelChatIdsWhereUserIsAdminCached(deps.bot, userId)
       const live = req.query.live === '1' || req.query.live === 'true'
+      const sinceIso = resolveSinceIso(req.query.since)
+      const pendingByChat = new Map<number, number>()
+      for (const b of listPendingMaxBookings(adminChannelIds, sinceIso)) {
+        const key = Math.abs(b.chat_id)
+        pendingByChat.set(key, (pendingByChat.get(key) ?? 0) + 1)
+      }
       const channels = await Promise.all(
         adminChannelIds.map(async (chatId) => {
           const reg = channelRegistry.getChannel(chatId)
@@ -1258,6 +1344,8 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
             subscribers,
             avatar_url,
             status: pending ? ('pending' as const) : ('active' as const),
+            is_owner: await isUserOwnerOfChannel(deps.bot, chatId, userId),
+            stats: channelActivityStats(chatId, sinceIso, pendingByChat.get(Math.abs(chatId)) ?? 0),
           }
         }),
       )

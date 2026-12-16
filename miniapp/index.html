@@ -128,32 +128,18 @@
   <div id="miniappBootError" class="miniapp-boot-error hidden" role="alert"></div>
   <div class="shell">
     <div id="view-home" class="view hidden">
-      <div id="adminBanner" class="admin-banner">Режим администратора. Чтобы отвечать на комментарии, откройте приложение из уведомления по конкретному посту.</div>
-      <div class="hero">
+      <header class="home-top">
+        <div class="home-brand">
+          <span class="home-brand-mark" aria-hidden="true">
+            <img src="/miniapp/brand-logo.png" width="512" height="512" alt="" decoding="async" loading="lazy" />
+          </span>
+          <span class="home-brand-name">CommentBot</span>
+        </div>
         <button type="button" id="themeToggle" class="theme-toggle" aria-label="Тема: Авто">
           <span id="themeIcon" class="theme-icon" aria-hidden="true"></span>
           <span id="themeLabel" class="theme-label">Авто</span>
         </button>
-        <div class="brand">
-          <div class="brand-mark" aria-hidden="true">
-            <img
-              class="brand-mark-img"
-              src="/miniapp/brand-logo.png"
-              width="512"
-              height="512"
-              alt=""
-              decoding="async"
-              loading="lazy"
-            />
-            <span class="brand-mark-ring"></span>
-          </div>
-          <div class="brand-copy">
-            <h1 class="brand-name">CommentBot</h1>
-            <p class="brand-tag">Комментарии для каналов</p>
-          </div>
-        </div>
-        <p class="bot-desc" id="homeBotDesc">Собирайте обратную связь и отвечайте читателям из одного окна.</p>
-      </div>
+      </header>
       <div class="card user-row">
         <div class="user-av-home" id="homeUserAv">?</div>
         <div class="user-meta-home">
@@ -171,21 +157,21 @@
           <button type="button" id="testUserIdApply">Применить</button>
         </div>
       </div>
-      <div class="stats-row">
-        <div class="stat-cell"><div class="n" id="statCh">0</div><div class="l">каналы</div></div>
-        <div class="stat-cell"><div class="n" id="statPosts">0</div><div class="l">посты</div></div>
-        <div class="stat-cell"><div class="n" id="statComm">0</div><div class="l">комменты</div></div>
-      </div>
-      <div id="homeChannelsBlock">
-        <div>
-          <div class="section-title">Связки TG ↔ MAX</div>
-          <div class="channel-link-list" id="homeChannelLinksList"></div>
-          <button type="button" class="btn-dashed" id="btnCreateChannelLink" style="margin-top:8px">
-            <span data-icon="link" aria-hidden="true"></span><span>Связать TG ↔ MAX</span>
-          </button>
+
+      <section class="home-section hidden" id="homeBookingsBlock" aria-labelledby="homeBookingsTitle">
+        <div class="home-section-head">
+          <h2 class="home-section-title" id="homeBookingsTitle">Брони без ответа</h2>
+          <span class="home-count" id="homeBookingsCount">0</span>
         </div>
-        <div>
-          <div class="section-title">Мои каналы</div>
+        <p class="home-section-sub">Сегодня, из MAX. Комментарии, пришедшие из Telegram, не учитываются.</p>
+        <div class="booking-list" id="homeBookingsList"></div>
+      </section>
+
+      <div id="homeChannelsBlock" class="hidden">
+        <section class="home-section" id="homeOwnerChannels">
+          <div class="home-section-head">
+            <h2 class="home-section-title">Мои каналы</h2>
+          </div>
           <div class="channel-list" id="homeChannelList"></div>
           <div class="tg-channel-manual hidden" id="tgChannelManual">
             <input
@@ -199,34 +185,21 @@
           </div>
           <button type="button" class="btn-dashed" id="btnConnect"><span data-icon="plus" aria-hidden="true"></span><span>Подключить канал</span></button>
           <div class="connect-hint" id="connectHint"></div>
-        </div>
+        </section>
+        <section class="home-section" id="homeOwnerLinks">
+          <div class="home-section-head">
+            <h2 class="home-section-title">Связки TG ↔ MAX</h2>
+          </div>
+          <div class="channel-link-list" id="homeChannelLinksList"></div>
+          <button type="button" class="btn-dashed" id="btnCreateChannelLink" style="margin-top:8px">
+            <span data-icon="link" aria-hidden="true"></span><span>Связать TG ↔ MAX</span>
+          </button>
+        </section>
       </div>
-      <div>
-        <div class="section-title">Возможности</div>
-        <div class="features-grid">
-          <div class="feat-cell" data-feature="comments">
-            <div class="feat-label">Комментарии</div>
-            <div class="switch on" data-switch="comments" role="switch" aria-checked="true"></div>
-          </div>
-          <div class="feat-cell" data-feature="notifications">
-            <div class="feat-label">Уведомления</div>
-            <div class="switch on" data-switch="notifications" role="switch" aria-checked="true"></div>
-          </div>
-          <div class="feat-cell disabled" data-feature="moderation">
-            <div class="feat-label">Модерация</div>
-            <div class="switch" data-switch="moderation" role="switch" aria-checked="false"></div>
-          </div>
-          <div class="feat-cell disabled" data-feature="auto_replies">
-            <div class="feat-label">Авто-ответы</div>
-            <div class="switch" data-switch="auto_replies" role="switch" aria-checked="false"></div>
-          </div>
-        </div>
+
+      <div class="home-footer">
+        <button type="button" class="home-help-btn" id="btnInstruction">Инструкция</button>
       </div>
-      <div class="cta-row">
-        <button type="button" class="btn-primary" id="btnChannelSettings">Настройки канала</button>
-        <button type="button" class="btn-secondary" id="btnInstruction">Инструкция</button>
-      </div>
-      <div class="channel-settings-panel" id="channelSettingsPanel"></div>
     </div>
 
     <div id="view-join" class="view hidden">

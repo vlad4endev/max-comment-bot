@@ -12,20 +12,20 @@ function makeDb() {
   db.exec(`
     CREATE TABLE posts (post_id TEXT PRIMARY KEY, chat_id INTEGER, text TEXT, photo_url TEXT);
     CREATE TABLE comments (comment_id TEXT PRIMARY KEY, post_id TEXT, user_id INTEGER,
-      username TEXT, text TEXT, timestamp TEXT, data TEXT);
+      username TEXT, text TEXT, timestamp TEXT, data TEXT, source TEXT DEFAULT 'max');
   `);
   const addPost = db.prepare('INSERT INTO posts VALUES (?, ?, ?, ?)');
-  const addComment = db.prepare('INSERT INTO comments VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const addComment = db.prepare('INSERT INTO comments (comment_id, post_id, user_id, username, text, timestamp, data, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
   addPost.run('p1', -100, 'Игрушка Собака\nЦена 1700', 'https://img/1.jpg');
   addPost.run('p2', -100, 'Плед', null);
   addPost.run('p3', -200, 'Чужой канал', null);
-  addComment.run('c1', 'p1', 7, 'Мария', 'Беру!', '2026-01-01T10:00:00.000Z', JSON.stringify({ avatar_url: 'https://a/1.png' }));
-  addComment.run('c2', 'p1', 8, 'Олег', 'Опоздал', '2026-01-01T10:05:00.000Z', '{}');
-  addComment.run('c3', 'p1', 7, 'Мария', 'Заберу завтра', '2026-01-01T11:00:00.000Z', '{}');
-  addComment.run('c4', 'p2', 8, 'Олег', 'Беру плед', '2026-01-02T09:00:00.000Z', JSON.stringify({ source: 'telegram' }));
-  addComment.run('c5', 'p2', 7, 'Мария', 'А размер?', '2026-01-02T09:30:00.000Z', '{}');
-  addComment.run('c6', 'p3', 7, 'Мария', 'В другом канале', '2026-01-03T09:30:00.000Z', '{}');
-  addComment.run('c0', 'p2', 99, 'Канал', 'Отвечаем', '2026-01-02T08:00:00.000Z', JSON.stringify({ posted_as_channel: true }));
+  addComment.run('c1', 'p1', 7, 'Мария', 'Беру!', '2026-01-01T10:00:00.000Z', JSON.stringify({ avatar_url: 'https://a/1.png' }), 'max');
+  addComment.run('c2', 'p1', 8, 'Олег', 'Опоздал', '2026-01-01T10:05:00.000Z', '{}', 'max');
+  addComment.run('c3', 'p1', 7, 'Мария', 'Заберу завтра', '2026-01-01T11:00:00.000Z', '{}', 'max');
+  addComment.run('c4', 'p2', 8, 'Олег', 'Беру плед', '2026-01-02T09:00:00.000Z', '{}', 'telegram');
+  addComment.run('c5', 'p2', 7, 'Мария', 'А размер?', '2026-01-02T09:30:00.000Z', '{}', 'max');
+  addComment.run('c6', 'p3', 7, 'Мария', 'В другом канале', '2026-01-03T09:30:00.000Z', '{}', 'max');
+  addComment.run('c0', 'p2', 99, 'Канал', 'Отвечаем', '2026-01-02T08:00:00.000Z', JSON.stringify({ posted_as_channel: true }), 'max');
   return db;
 }
 

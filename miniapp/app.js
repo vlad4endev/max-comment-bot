@@ -1048,13 +1048,6 @@
       var unsafe = bridge.initDataUnsafe || {};
       var user = resolveBridgeUser(bridge);
       var startParam = collectStartParam(unsafe, bridge);
-      var homeDescEl = document.getElementById('homeBotDesc');
-      if (homeDescEl) {
-        homeDescEl.textContent = inTelegram
-          ? 'Бот поможет связать ваш канал в Telegram с каналом в MAX.'
-          : 'Комментарии к постам канала в MAX: собирайте обратную связь и отвечайте читателям из одного окна.';
-      }
-
       var mergedParams = buildMergedSearchParams(user, startParam);
       console.info('miniapp: opened', {
         startParam: startParam || null,
@@ -1175,9 +1168,6 @@
     /* ——— HOME ——— */
     function bootHome() {
       if (hasPostContext || joinChannelId) return;
-      var adminBanner = document.getElementById('adminBanner');
-      if (adminParam) adminBanner.classList.add('show');
-
       var homeErr = document.getElementById('homeErr');
       var botNick = '@bot';
       // Always pin TG platform when opened as Telegram miniapp (never hit Max registry by mistake).
@@ -1214,6 +1204,7 @@
       }
 
       var channelsById = {}
+      var homeRole = null
 
       function findChannelBlock(channelChatId) {
         return document.querySelector(
@@ -1427,65 +1418,6 @@
         });
       }
 
-      function syncSwitch(feature, enabled) {
-        var sw = document.querySelector('[data-switch="' + feature + '"]');
-        if (!sw) return;
-        sw.classList.toggle('on', !!enabled);
-        sw.setAttribute('aria-checked', enabled ? 'true' : 'false');
-      }
-
-      function wireFeatureToggles(apiUid) {
-        document.querySelectorAll('.feat-cell').forEach(function (cell) {
-          var feature = cell.getAttribute('data-feature');
-          var disabled = cell.classList.contains('disabled');
-          var sw = cell.querySelector('.switch');
-          if (!feature || !sw) return;
-          if (sw.dataset.featureWired === '1') return;
-          sw.dataset.featureWired = '1';
-          if (!sw.hasAttribute('tabindex')) sw.setAttribute('tabindex', '0');
-          sw.addEventListener('keydown', function (event) {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              sw.click();
-            }
-          });
-          sw.addEventListener('click', function () {
-            if (disabled || apiUid == null) {
-              setHomeErr(
-                apiUid == null
-                  ? 'Откройте приложение из MAX или Telegram, чтобы сохранять настройки'
-                  : 'Скоро'
-              );
-              return;
-            }
-            var next = !sw.classList.contains('on');
-            sw.classList.toggle('on', next);
-            sw.setAttribute('aria-checked', next ? 'true' : 'false');
-            apiFetch('/api/settings' + (useTelegramPlatform ? '?platform=telegram' : ''), {
-              method: 'POST',
-              headers: homeApiHeaders(true),
-              body: JSON.stringify({ user_id: apiUid, feature: feature, enabled: next }),
-            })
-              .then(function (r) {
-                if (!r.ok) return r.json().then(function (j) { throw new Error(j.error || String(r.status)); });
-                return r.json();
-              })
-              .then(function (data) {
-                syncSwitch('comments', data.comments);
-                syncSwitch('notifications', data.notifications);
-                syncSwitch('moderation', data.moderation);
-                syncSwitch('auto_replies', data.auto_replies);
-                setHomeErr('');
-              })
-              .catch(function (e) {
-                setHomeErr(e, 'Не удалось сохранить настройку');
-                sw.classList.toggle('on', !next);
-                sw.setAttribute('aria-checked', !next ? 'true' : 'false');
-              });
-          });
-        });
-      }
-
       syncHomeUserBadge(uid);
 
       if (uid == null) {
@@ -1495,13 +1427,11 @@
           setHomeErr('');
           document.getElementById('homeUserName').textContent = 'Загрузка…';
           document.getElementById('homeUserId').textContent = 'ID: …';
-          wireFeatureToggles(null);
           return;
         }
         if (testFb) testFb.classList.add('show');
         wireTestUserApply();
         setHomeErr('Откройте приложение из MAX или Telegram. Для проверки в браузере введите ID ниже.');
-        wireFeatureToggles(null);
         return;
       }
 
@@ -1517,8 +1447,6 @@
         });
       }
       wireManagerUrlPasteButton();
-
-      wireFeatureToggles(uid);
 
       ;(function bindAdminsActions() {
         var host = document.getElementById('homeChannelList')
@@ -1658,6 +1586,7 @@
           '/api/channels?user_id=' +
             encodeURIComponent(String(apiUid)) +
             platformQs +
+            sinceQs() +
             '&live=1',
           { headers: homeApiHeaders(false) }
         )
@@ -1671,6 +1600,54 @@
           .catch(function () {})
       }
 
+      function homeNameHue(name) {
+        var str = String(name || '')
+        var h = 0
+        for (var i = 0; i < str.length; i++) {
+          h = (h * 31 + str.charCodeAt(i)) >>> 0
+        }
+        var palette = [205, 228, 258, 286, 318, 346, 14, 164, 186]
+        return palette[h % palette.length]
+      }
+
+      function startOfTodayIso() {
+        var d = new Date()
+        d.setHours(0, 0, 0, 0)
+        return d.toISOString()
+      }
+
+      function sinceQs() {
+        return '&since=' + encodeURIComponent(startOfTodayIso())
+      }
+
+      function setRolePill(role) {
+        var badge = document.getElementById('homeUserBadge')
+        if (!badge) return
+        badge.classList.remove('hidden', 'badge-active', 'role-pill', 'owner')
+        if (role === 'owner') {
+          badge.classList.add('role-pill', 'owner')
+          badge.textContent = 'Создатель'
+        } else if (role === 'admin') {
+          badge.classList.add('role-pill')
+          badge.textContent = 'Администратор'
+        } else {
+          badge.classList.add('badge-active')
+          badge.textContent = 'Активен'
+        }
+      }
+
+      function showHomeSection(id, visible) {
+        var el = document.getElementById(id)
+        if (el) el.classList.toggle('hidden', !visible)
+      }
+
+      function metricHtml(n, label, extra, warn) {
+        return (
+          '<div class="ch-metric' + (warn ? ' warn' : '') + '"><div class="n">' +
+          esc(String(n)) + (extra || '') + '</div><div class="l">' + esc(label) + '</div></div>'
+        )
+      }
+
       function applyHomeChannelsData(data) {
         var list = document.getElementById('homeChannelList')
         if (!list) return
@@ -1678,17 +1655,36 @@
         channelsById = {}
         channelsCache = []
         if (data.bot_nickname) botNick = '@' + String(data.bot_nickname).replace(/^@/, '')
-        var arr = data.channels || []
-        if (!arr.length) {
+        var all = data.channels || []
+        // Platform without owner info (Telegram): every channel is treated as the user's own.
+        var owned = inTelegram
+          ? all
+          : all.filter(function (ch) {
+              return ch.is_owner === true
+            })
+        var role = inTelegram || owned.length || !all.length ? 'owner' : 'admin'
+        homeRole = role
+        setRolePill(all.length ? role : null)
+
+        showHomeSection('homeChannelsBlock', role === 'owner')
+        if (role === 'admin' && !inTelegram) {
+          // Admins manage only the bookings queue; channels stay in the cache for settings sheets.
+          all.forEach(function (ch) {
+            channelsById[String(ch.chat_id)] = ch
+            channelsCache.push(ch)
+          })
+          return
+        }
+        if (!owned.length) {
           list.innerHTML =
-            '<div style="color:var(--muted);font-size:13px;padding:8px 4px;">' +
+            '<div class="booking-empty"><strong>Каналов пока нет</strong>' +
             (inTelegram
-              ? 'Каналов пока нет. Добавьте @commentvmax_bot администратором в канал или укажите @username ниже.'
-              : 'Каналов пока нет. Подключите бота в свой канал.') +
+              ? 'Добавьте @commentvmax_bot администратором в канал или укажите @username ниже.'
+              : 'Подключите бота в свой канал, и здесь появятся данные по нему.') +
             '</div>'
           return
         }
-        arr.forEach(function (ch) {
+        owned.forEach(function (ch) {
           channelsById[String(ch.chat_id)] = ch
           channelsCache.push(ch)
           var title = (ch.title && String(ch.title).trim()) || 'Канал ' + ch.chat_id
@@ -1713,6 +1709,18 @@
               JSON.stringify(ch.chat_id) +
               ')" ' +
               'aria-label="Настройки канала">' + miniIcon('sliders') + '</button>'
+          var st = ch.stats
+          var metrics = st
+            ? '<div class="ch-metrics">' +
+              metricHtml(st.posts, 'постов') +
+              metricHtml(
+                st.comments,
+                'комментариев',
+                st.comments_today ? '<small>+' + esc(String(st.comments_today)) + '</small>' : ''
+              ) +
+              metricHtml(st.pending_today, 'броней без ответа', '', st.pending_today > 0) +
+              '</div>'
+            : ''
           var row =
             '<div class="channel-block" data-channel-id="' +
             esc(String(ch.chat_id)) +
@@ -1732,16 +1740,140 @@
             '<button type="button" class="ch-admins-toggle" aria-expanded="false" aria-label="Администраторы канала">▼</button>' +
             gearBtn +
             '</div>' +
+            metrics +
             '<div class="channel-admins-panel" data-admins-loaded="0"></div>' +
             '</div>'
           list.insertAdjacentHTML('beforeend', row)
         })
       }
 
+      function bookingWaitLabel(iso) {
+        var mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000))
+        if (mins < 1) return { text: 'только что', late: false }
+        if (mins < 60) return { text: mins + ' мин', late: false }
+        var h = Math.floor(mins / 60)
+        return { text: h + ' ч ' + (mins % 60 ? (mins % 60) + ' мин' : '').trim(), late: h >= 2 }
+      }
+
+      function bookingTimeLabel(iso) {
+        var d = new Date(iso)
+        if (isNaN(d.getTime())) return ''
+        return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+      }
+
+      function openBookingPost(b) {
+        var sp = new URLSearchParams(location.search)
+        sp.set('post_id', String(b.post_id))
+        sp.set('chat_id', String(b.chat_id))
+        sp.set('comment_id', String(b.comment_id))
+        location.search = '?' + sp.toString()
+      }
+
+      var bookingsCache = []
+      var bookingsExpanded = false
+
+      function renderBookings(payload) {
+        var host = document.getElementById('homeBookingsList')
+        var countEl = document.getElementById('homeBookingsCount')
+        if (!host) return
+        bookingsCache = payload.items || []
+        var total = typeof payload.total === 'number' ? payload.total : bookingsCache.length
+        if (countEl) {
+          countEl.textContent = String(total)
+          countEl.classList.toggle('warn', total > 0)
+        }
+        if (!bookingsCache.length) {
+          host.innerHTML =
+            '<div class="booking-empty">' + miniIcon('checkCircle') +
+            '<strong>Все брони обработаны</strong>Новые брони из MAX появятся здесь.</div>'
+          return
+        }
+        var shown = bookingsExpanded ? bookingsCache : bookingsCache.slice(0, 3)
+        host.innerHTML =
+          shown
+            .map(function (b, i) {
+              var wait = bookingWaitLabel(b.timestamp)
+              var avInner = b.avatar_url
+                ? '<img src="' + esc(b.avatar_url) + '" alt="" loading="lazy" />'
+                : esc(initials(b.username))
+              var thumb = b.post_photo_url
+                ? '<img class="booking-post-thumb" src="' + esc(b.post_photo_url) + '" alt="" loading="lazy" />'
+                : ''
+              return (
+                '<article class="booking-card" style="--h:' + homeNameHue(b.username) + '" data-idx="' + i + '">' +
+                '<div class="booking-head">' +
+                '<div class="booking-av">' + avInner + '</div>' +
+                '<div class="booking-who"><div class="booking-name">' + esc(b.username || 'Клиент') + '</div>' +
+                '<div class="booking-meta">в ' + esc(bookingTimeLabel(b.timestamp)) + '</div></div>' +
+                '<span class="booking-wait' + (wait.late ? ' late' : '') + '">ждёт ' + esc(wait.text) + '</span>' +
+                '</div>' +
+                '<p class="booking-text">' + esc(b.text || (b.photo_count ? 'Фото' : '…')) + '</p>' +
+                '<div class="booking-post">' + thumb +
+                '<div style="min-width:0;flex:1"><div class="booking-post-title">' + esc(b.post_title) + '</div>' +
+                (b.channel_title ? '<div class="booking-post-channel">' + esc(b.channel_title) + '</div>' : '') +
+                '</div><button type="button" class="booking-reply" data-act="reply">Ответить</button></div>' +
+                '</article>'
+              )
+            })
+            .join('') +
+          (bookingsCache.length > 3 && !bookingsExpanded
+            ? '<button type="button" class="booking-more" data-act="more">Показать все (' + bookingsCache.length + ')</button>'
+            : '')
+      }
+
+      function bindBookingActions() {
+        var host = document.getElementById('homeBookingsList')
+        if (!host || host.dataset.bound === '1') return
+        host.dataset.bound = '1'
+        host.addEventListener('click', function (ev) {
+          var actEl = ev.target.closest('[data-act]') || ev.target.closest('.booking-card')
+          if (!actEl) return
+          var act = actEl.getAttribute('data-act') || 'reply'
+          if (act === 'more') {
+            bookingsExpanded = true
+            renderBookings({ items: bookingsCache, total: bookingsCache.length })
+            return
+          }
+          var card = actEl.closest('.booking-card')
+          var b = card ? bookingsCache[parseInt(card.getAttribute('data-idx'), 10)] : null
+          if (!b) return
+          if (act === 'reply') openBookingPost(b)
+        })
+      }
+
+      function loadPendingBookings(apiUid) {
+        if (apiUid == null || inTelegram || isStaleHomeBoot()) return
+        var host = document.getElementById('homeBookingsList')
+        showHomeSection('homeBookingsBlock', true)
+        if (host && !bookingsCache.length) {
+          host.innerHTML = '<div class="booking-skeleton"></div><div class="booking-skeleton"></div>'
+        }
+        bindBookingActions()
+        apiFetch('/api/pending-bookings?user_id=' + encodeURIComponent(String(apiUid)) + sinceQs(), {
+          headers: homeApiHeaders(false),
+        })
+          .then(function (r) {
+            if (!r.ok) throw new Error('bookings')
+            return r.json()
+          })
+          .then(function (data) {
+            if (isStaleHomeBoot()) return
+            if (data && data.supported === false) {
+              showHomeSection('homeBookingsBlock', false)
+              return
+            }
+            renderBookings(data || {})
+          })
+          .catch(function () {
+            if (isStaleHomeBoot()) return
+            if (host) host.innerHTML = '<div class="booking-empty">Не удалось загрузить брони. Потяните вниз и попробуйте ещё раз.</div>'
+          })
+      }
+
       function reloadHomeChannels(apiUid) {
         if (apiUid == null) return Promise.resolve()
         return apiFetch(
-          '/api/channels?user_id=' + encodeURIComponent(String(apiUid)) + platformQs,
+          '/api/channels?user_id=' + encodeURIComponent(String(apiUid)) + platformQs + sinceQs(),
           { headers: homeApiHeaders(false) }
         )
           .then(function (r) {
@@ -1751,6 +1883,11 @@
           .then(function (data) {
             if (isStaleHomeBoot()) return data
             applyHomeChannelsData(data)
+            if ((data.channels || []).length && !inTelegram) {
+              loadPendingBookings(apiUid)
+            } else {
+              showHomeSection('homeBookingsBlock', false)
+            }
             enrichChannelsLive(apiUid)
             var sel = document.getElementById('linkTgChannelSelect')
             if (sel) {
@@ -1824,41 +1961,6 @@
         }
       }
 
-      apiFetch('/api/settings?user_id=' + encodeURIComponent(String(uid)) + platformQs, {
-        headers: homeApiHeaders(false),
-      })
-        .then(function (r) {
-          if (!r.ok) throw new Error('settings');
-          return r.json();
-        })
-        .then(function (data) {
-          if (isStaleHomeBoot()) return;
-          syncSwitch('comments', data.comments);
-          syncSwitch('notifications', data.notifications);
-          syncSwitch('moderation', data.moderation);
-          syncSwitch('auto_replies', data.auto_replies);
-        })
-        .catch(function () {});
-
-      apiFetch('/api/stats?user_id=' + encodeURIComponent(String(uid)) + platformQs, {
-        headers: homeApiHeaders(false),
-      })
-        .then(function (r) {
-          if (!r.ok) throw new Error('stats');
-          return r.json();
-        })
-        .then(function (s) {
-          if (isStaleHomeBoot()) return;
-          document.getElementById('statCh').textContent = String(s.channels ?? 0);
-          document.getElementById('statPosts').textContent = String(s.posts ?? 0);
-          document.getElementById('statComm').textContent = String(s.comments ?? 0);
-          if (s.bot_nickname) botNick = '@' + String(s.bot_nickname).replace(/^@/, '');
-        })
-        .catch(function () {
-          if (isStaleHomeBoot()) return;
-          setHomeErr('Не удалось загрузить статистику');
-        });
-
       reloadHomeChannels(uid)
         .then(function () {
           if (isStaleHomeBoot()) return;
@@ -1886,46 +1988,22 @@
 
       wireTelegramChannelManualRegister(uid)
 
+      if (!inTelegram) {
+        var refreshBookings = function () {
+          if (isStaleHomeBoot() || document.hidden) return
+          var block = document.getElementById('homeBookingsBlock')
+          if (block && !block.classList.contains('hidden')) loadPendingBookings(uid)
+        }
+        window.setInterval(refreshBookings, 60000)
+        document.addEventListener('visibilitychange', refreshBookings)
+      }
+
       var hint = document.getElementById('connectHint');
       document.getElementById('btnConnect').addEventListener('click', function () {
         hint.textContent = inTelegram
           ? 'Добавьте @commentvmax_bot в Telegram-канал как администратора, затем перезайдите в мини-приложение.'
           : 'Добавь бота ' + botNick + ' в канал как администратора.';
         hint.classList.toggle('show', !hint.classList.contains('show'));
-      });
-
-      var panel = document.getElementById('channelSettingsPanel');
-      document.getElementById('btnChannelSettings').addEventListener('click', function () {
-        var open = !panel.classList.contains('open');
-        panel.classList.toggle('open', open);
-        if (!open) return;
-        apiFetch('/api/channels?user_id=' + encodeURIComponent(String(uid)) + platformQs, {
-          headers: homeApiHeaders(false),
-        })
-          .then(function (r) {
-            return r.json();
-          })
-          .then(function (data) {
-            var arr = data.channels || [];
-            if (!arr.length) {
-              panel.textContent = inTelegram
-                ? 'Сначала добавьте @commentvmax_bot администратором в Telegram-канал.'
-                : 'Сначала подключите бота к каналу. Затем здесь появятся настройки для каждого канала.';
-              return;
-            }
-            panel.innerHTML =
-              '<strong style="color:var(--text)">Каналы</strong><ul style="margin:8px 0 0;padding-left:18px;">' +
-              arr
-                .map(function (ch) {
-                  var t = (ch.title && String(ch.title).trim()) || 'ID ' + ch.chat_id;
-                  return '<li style="margin-bottom:6px;">' + esc(t) + ' — скоро: расширенные настройки.</li>';
-                })
-                .join('') +
-              '</ul>';
-          })
-          .catch(function () {
-            panel.textContent = 'Не удалось загрузить список каналов.';
-          });
       });
 
       var pendingOpenChannelLink = false
