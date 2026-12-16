@@ -2,6 +2,73 @@
     window.__miniappAppJsLoaded = true
     window.__tgScriptPromise = null
 
+    /* Единый набор линейных иконок (стиль Lucide, 24px). Эмодзи в интерфейсе не используем. */
+    var MINI_ICONS = {
+      send: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
+      image: '<rect width="18" height="18" x="3" y="3" rx="4"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+      x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+      reply: '<path d="M9 17 4 12l5-5"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>',
+      lock: '<rect width="18" height="11" x="3" y="11" rx="3"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+      chevronRight: '<path d="m9 18 6-6-6-6"/>',
+      chevronLeft: '<path d="m15 18-6-6 6-6"/>',
+      message: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+      messages: '<path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/>',
+      bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+      bellRing: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M22 8c0-2.3-.8-4.3-2-6"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/><path d="M4 2C2.8 3.7 2 5.7 2 8"/>',
+      checkCircle: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+      xCircle: '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>',
+      badgeCheck: '<path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path d="m9 12 2 2 4-4"/>',
+      check: '<path d="M20 6 9 17l-5-5"/>',
+      sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+      moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+      sparkles: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>',
+      sliders: '<path d="M21 4h-7"/><path d="M10 4H3"/><path d="M21 12h-9"/><path d="M8 12H3"/><path d="M21 20h-5"/><path d="M12 20H3"/><path d="M14 2v4"/><path d="M8 10v4"/><path d="M16 18v4"/>',
+      mail: '<rect width="20" height="16" x="2" y="4" rx="3"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+      clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+      plane: '<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>',
+      arrowLeft: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+      search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+      link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+      plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+      phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
+      calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+      shoppingBag: '<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/>',
+      copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+      activity: '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.48 12H2"/>',
+      shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+      smile: '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/>',
+      keyboard: '<path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="3"/>',
+      backspace: '<path d="M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><path d="m12 9 6 6"/><path d="m18 9-6 6"/>',
+      hand: '<path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>',
+      paw: '<circle cx="11" cy="4" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="20" cy="16" r="2"/><path d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z"/>',
+      utensils: '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/>',
+      trophy: '<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>',
+      car: '<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/>',
+      lightbulb: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>',
+      heart: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
+      users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'
+    }
+
+    function miniIcon(name, cls) {
+      return (
+        '<svg class="ic' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+        'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+        (MINI_ICONS[name] || '') +
+        '</svg>'
+      )
+    }
+
+    function hydrateIcons(root) {
+      var nodes = (root || document).querySelectorAll('[data-icon]')
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i]
+        if (el.getAttribute('data-icon-ready') === '1') continue
+        el.innerHTML = miniIcon(el.getAttribute('data-icon'))
+        el.setAttribute('data-icon-ready', '1')
+      }
+    }
+    hydrateIcons(document)
+
     function loadTelegramWebAppScript() {
       if (window.Telegram && window.Telegram.WebApp) {
         return Promise.resolve(window.Telegram.WebApp)
@@ -755,16 +822,16 @@
       if (pref !== 'auto' && pref !== 'light' && pref !== 'dark') pref = 'auto'
 
       var themeMap = {
-        auto: { icon: '✨', label: 'Авто' },
-        light: { icon: '☀️', label: 'Светлая' },
-        dark: { icon: '🌙', label: 'Тёмная' },
+        auto: { icon: 'sparkles', label: 'Авто' },
+        light: { icon: 'sun', label: 'Светлая' },
+        dark: { icon: 'moon', label: 'Тёмная' },
       }
       var config = themeMap[pref] || themeMap.auto
       var iconEl = document.getElementById('themeIcon')
       var labelEl = document.getElementById('themeLabel')
       var toggleEl = document.getElementById('themeToggle')
 
-      if (iconEl) iconEl.textContent = config.icon
+      if (iconEl) iconEl.innerHTML = miniIcon(config.icon)
       if (labelEl) labelEl.textContent = config.label
       if (toggleEl) {
         toggleEl.dataset.theme = pref
@@ -844,7 +911,8 @@
           if (wh) wh.value = data.work_hours || ''
           if (ws && data.is_open !== undefined) {
             ws.style.display = 'block'
-            ws.textContent = data.is_open ? '🟢 Сейчас открыто' : '🔴 Сейчас закрыто'
+            ws.className = 'settings-work-status ' + (data.is_open ? 'is-open' : 'is-closed')
+            ws.innerHTML = '<span class="status-dot" aria-hidden="true"></span>' + (data.is_open ? 'Сейчас открыто' : 'Сейчас закрыто')
           }
         })
         .catch(function () {})
@@ -986,17 +1054,16 @@
         })
         .then(function (x) {
           if (x.ok && !(x.data && x.data.error)) {
-            if (status) status.textContent = '✅ Сохранено!'
+            if (status) status.innerHTML = miniIcon('checkCircle') + ' Сохранено'
             setTimeout(closeChannelSettings, 1200)
           } else if (status) {
-            status.textContent =
-              '❌ ' + formatUserError((x.data && x.data.error) || '', 'Не удалось сохранить настройки')
+            status.textContent = formatUserError((x.data && x.data.error) || '', 'Не удалось сохранить настройки')
             status.style.color = 'var(--danger)'
           }
         })
         .catch(function () {
           if (status) {
-            status.textContent = '❌ Ошибка сети'
+            status.textContent = 'Ошибка сети'
             status.style.color = 'var(--danger)'
           }
         })
@@ -1044,13 +1111,6 @@
       var unsafe = bridge.initDataUnsafe || {};
       var user = resolveBridgeUser(bridge);
       var startParam = collectStartParam(unsafe, bridge);
-      var homeDescEl = document.getElementById('homeBotDesc');
-      if (homeDescEl) {
-        homeDescEl.textContent = inTelegram
-          ? 'Бот поможет связать ваш канал в Telegram с каналом в MAX.'
-          : 'Комментарии к постам канала в MAX: собирайте обратную связь и отвечайте читателям из одного окна.';
-      }
-
       var mergedParams = buildMergedSearchParams(user, startParam);
       console.info('miniapp: opened', {
         startParam: startParam || null,
@@ -1171,9 +1231,6 @@
     /* ——— HOME ——— */
     function bootHome() {
       if (hasPostContext || joinChannelId) return;
-      var adminBanner = document.getElementById('adminBanner');
-      if (adminParam) adminBanner.classList.add('show');
-
       var homeErr = document.getElementById('homeErr');
       var botNick = '@bot';
       // Always pin TG platform when opened as Telegram miniapp (never hit Max registry by mistake).
@@ -1210,6 +1267,7 @@
       }
 
       var channelsById = {}
+      var homeRole = null
 
       function findChannelBlock(channelChatId) {
         return document.querySelector(
@@ -1234,7 +1292,7 @@
             var tgOnly = a.admin_platform === 'telegram' && !a.max_user_id
             var peerBadge =
               a.peer_platform === 'telegram' || tgOnly
-                ? '<span class="admin-peer-badge admin-peer-badge--tg" title="Telegram" aria-label="Telegram">✈</span>'
+                ? '<span class="admin-peer-badge admin-peer-badge--tg" title="Telegram" aria-label="Telegram">' + miniIcon('plane') + '</span>'
                 : a.peer_platform === 'max'
                   ? '<span class="admin-peer-badge admin-peer-badge--max" title="MAX привязан" aria-label="MAX">M</span>'
                   : ''
@@ -1290,30 +1348,44 @@
           .join('')
         var inviteBtnMax =
           inviteAttr !== ''
-            ? '<button type="button" class="btn-invite">Ссылка для MAX</button>'
+            ? '<button type="button" class="btn-invite">' + miniIcon('copy') + 'Скопировать ссылку для MAX</button>'
             : ''
         var inviteBtnTg =
           inviteTgAttr !== ''
-            ? '<button type="button" class="btn-invite-tg">Ссылка для Telegram</button>'
+            ? '<button type="button" class="btn-invite-tg">' + miniIcon('plane') + 'Скопировать ссылку для Telegram</button>'
             : ''
-        var inviteHint =
-          inviteTgAttr !== ''
-            ? '<div style="font-size:11px;color:var(--muted);margin:8px 0 4px;">Админы только в Telegram — вторая ссылка.</div>'
-            : ''
+        var inviteBlock =
+          inviteAttr !== '' || inviteTgAttr !== ''
+            ? '<div class="admins-invite">' +
+              '<div class="admins-invite-title">' + miniIcon('plus') + 'Добавить администратора</div>' +
+              '<ol class="admins-invite-steps">' +
+              '<li>Скопируйте ссылку-приглашение</li>' +
+              '<li>Отправьте её человеку в личные сообщения</li>' +
+              '<li>Он откроет ссылку и подтвердит — и сразу появится в списке</li>' +
+              '</ol>' +
+              inviteBtnMax +
+              inviteBtnTg +
+              (inviteTgAttr !== ''
+                ? '<div class="admins-invite-hint">Ссылка для Telegram нужна тем, кто не пользуется MAX.</div>'
+                : '') +
+              '</div>'
+            : '<div class="admins-invite"><div class="admins-invite-hint">Ссылка-приглашение пока недоступна. Попробуйте обновить экран.</div></div>'
+        var adminCount = (data.admins || []).length
         var bodyRows =
           rows !== ''
             ? rows
-            : '<div style="font-size:12px;color:var(--muted);padding:4px 0;">Нет администраторов в ответе API.</div>'
+            : '<div style="font-size:12px;color:var(--muted);padding:4px 0;">Пока нет администраторов.</div>'
         panelEl.innerHTML =
           '<div class="admins-card" role="article"' +
           (inviteAttr !== '' ? ' data-invite-url="' + inviteAttr + '"' : '') +
           (inviteTgAttr !== '' ? ' data-invite-url-telegram="' + inviteTgAttr + '"' : '') +
           '>' +
+          '<div class="admins-list-title">Администраторы канала · ' + adminCount + '</div>' +
           bodyRows +
-          inviteHint +
-          inviteBtnMax +
-          inviteBtnTg +
+          inviteBlock +
           '</div>'
+        var countEl = panelEl.closest('.channel-block') && panelEl.closest('.channel-block').querySelector('.ch-admins-count')
+        if (countEl) countEl.textContent = String(adminCount)
         panelEl.dataset.adminsLoaded = '1'
       }
 
@@ -1423,65 +1495,6 @@
         });
       }
 
-      function syncSwitch(feature, enabled) {
-        var sw = document.querySelector('[data-switch="' + feature + '"]');
-        if (!sw) return;
-        sw.classList.toggle('on', !!enabled);
-        sw.setAttribute('aria-checked', enabled ? 'true' : 'false');
-      }
-
-      function wireFeatureToggles(apiUid) {
-        document.querySelectorAll('.feat-cell').forEach(function (cell) {
-          var feature = cell.getAttribute('data-feature');
-          var disabled = cell.classList.contains('disabled');
-          var sw = cell.querySelector('.switch');
-          if (!feature || !sw) return;
-          if (sw.dataset.featureWired === '1') return;
-          sw.dataset.featureWired = '1';
-          if (!sw.hasAttribute('tabindex')) sw.setAttribute('tabindex', '0');
-          sw.addEventListener('keydown', function (event) {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              sw.click();
-            }
-          });
-          sw.addEventListener('click', function () {
-            if (disabled || apiUid == null) {
-              setHomeErr(
-                apiUid == null
-                  ? 'Откройте приложение из MAX или Telegram, чтобы сохранять настройки'
-                  : 'Скоро'
-              );
-              return;
-            }
-            var next = !sw.classList.contains('on');
-            sw.classList.toggle('on', next);
-            sw.setAttribute('aria-checked', next ? 'true' : 'false');
-            apiFetch('/api/settings' + (useTelegramPlatform ? '?platform=telegram' : ''), {
-              method: 'POST',
-              headers: homeApiHeaders(true),
-              body: JSON.stringify({ user_id: apiUid, feature: feature, enabled: next }),
-            })
-              .then(function (r) {
-                if (!r.ok) return r.json().then(function (j) { throw new Error(j.error || String(r.status)); });
-                return r.json();
-              })
-              .then(function (data) {
-                syncSwitch('comments', data.comments);
-                syncSwitch('notifications', data.notifications);
-                syncSwitch('moderation', data.moderation);
-                syncSwitch('auto_replies', data.auto_replies);
-                setHomeErr('');
-              })
-              .catch(function (e) {
-                setHomeErr(e, 'Не удалось сохранить настройку');
-                sw.classList.toggle('on', !next);
-                sw.setAttribute('aria-checked', !next ? 'true' : 'false');
-              });
-          });
-        });
-      }
-
       syncHomeUserBadge(uid);
 
       if (uid == null) {
@@ -1491,13 +1504,11 @@
           setHomeErr('');
           document.getElementById('homeUserName').textContent = 'Загрузка…';
           document.getElementById('homeUserId').textContent = 'ID: …';
-          wireFeatureToggles(null);
           return;
         }
         if (testFb) testFb.classList.add('show');
         wireTestUserApply();
         setHomeErr('Откройте приложение из MAX или Telegram. Для проверки в браузере введите ID ниже.');
-        wireFeatureToggles(null);
         return;
       }
 
@@ -1513,8 +1524,6 @@
         });
       }
       wireManagerUrlPasteButton();
-
-      wireFeatureToggles(uid);
 
       ;(function bindAdminsActions() {
         var host = document.getElementById('homeChannelList')
@@ -1654,6 +1663,7 @@
           '/api/channels?user_id=' +
             encodeURIComponent(String(apiUid)) +
             platformQs +
+            sinceQs() +
             '&live=1',
           { headers: homeApiHeaders(false) }
         )
@@ -1667,6 +1677,54 @@
           .catch(function () {})
       }
 
+      function homeNameHue(name) {
+        var str = String(name || '')
+        var h = 0
+        for (var i = 0; i < str.length; i++) {
+          h = (h * 31 + str.charCodeAt(i)) >>> 0
+        }
+        var palette = [205, 228, 258, 286, 318, 346, 14, 164, 186]
+        return palette[h % palette.length]
+      }
+
+      function startOfTodayIso() {
+        var d = new Date()
+        d.setHours(0, 0, 0, 0)
+        return d.toISOString()
+      }
+
+      function sinceQs() {
+        return '&since=' + encodeURIComponent(startOfTodayIso())
+      }
+
+      function setRolePill(role) {
+        var badge = document.getElementById('homeUserBadge')
+        if (!badge) return
+        badge.classList.remove('hidden', 'badge-active', 'role-pill', 'owner')
+        if (role === 'owner') {
+          badge.classList.add('role-pill', 'owner')
+          badge.textContent = 'Создатель'
+        } else if (role === 'admin') {
+          badge.classList.add('role-pill')
+          badge.textContent = 'Администратор'
+        } else {
+          badge.classList.add('badge-active')
+          badge.textContent = 'Активен'
+        }
+      }
+
+      function showHomeSection(id, visible) {
+        var el = document.getElementById(id)
+        if (el) el.classList.toggle('hidden', !visible)
+      }
+
+      function metricHtml(n, label, extra, warn) {
+        return (
+          '<div class="ch-metric' + (warn ? ' warn' : '') + '"><div class="n">' +
+          esc(String(n)) + (extra || '') + '</div><div class="l">' + esc(label) + '</div></div>'
+        )
+      }
+
       function applyHomeChannelsData(data) {
         var list = document.getElementById('homeChannelList')
         if (!list) return
@@ -1674,17 +1732,36 @@
         channelsById = {}
         channelsCache = []
         if (data.bot_nickname) botNick = '@' + String(data.bot_nickname).replace(/^@/, '')
-        var arr = data.channels || []
-        if (!arr.length) {
+        var all = data.channels || []
+        // Platform without owner info (Telegram): every channel is treated as the user's own.
+        var owned = inTelegram
+          ? all
+          : all.filter(function (ch) {
+              return ch.is_owner === true
+            })
+        var role = inTelegram || owned.length || !all.length ? 'owner' : 'admin'
+        homeRole = role
+        setRolePill(all.length ? role : null)
+
+        showHomeSection('homeChannelsBlock', role === 'owner')
+        if (role === 'admin' && !inTelegram) {
+          // Admins manage only the bookings queue; channels stay in the cache for settings sheets.
+          all.forEach(function (ch) {
+            channelsById[String(ch.chat_id)] = ch
+            channelsCache.push(ch)
+          })
+          return
+        }
+        if (!owned.length) {
           list.innerHTML =
-            '<div style="color:var(--muted);font-size:13px;padding:8px 4px;">' +
+            '<div class="booking-empty"><strong>Каналов пока нет</strong>' +
             (inTelegram
-              ? 'Каналов пока нет. Добавьте @commentvmax_bot администратором в канал или укажите @username ниже.'
-              : 'Каналов пока нет. Подключите бота в свой канал.') +
+              ? 'Добавьте @commentvmax_bot администратором в канал или укажите @username ниже.'
+              : 'Подключите бота в свой канал, и здесь появятся данные по нему.') +
             '</div>'
           return
         }
-        arr.forEach(function (ch) {
+        owned.forEach(function (ch) {
           channelsById[String(ch.chat_id)] = ch
           channelsCache.push(ch)
           var title = (ch.title && String(ch.title).trim()) || 'Канал ' + ch.chat_id
@@ -1708,7 +1785,19 @@
               'onclick="openChannelSettings(' +
               JSON.stringify(ch.chat_id) +
               ')" ' +
-              'aria-label="Настройки канала">⚙️</button>'
+              'aria-label="Настройки канала">' + miniIcon('sliders') + '</button>'
+          var st = ch.stats
+          var metrics = st
+            ? '<div class="ch-metrics">' +
+              metricHtml(st.posts, 'постов') +
+              metricHtml(
+                st.comments,
+                'комментариев',
+                st.comments_today ? '<small>+' + esc(String(st.comments_today)) + '</small>' : ''
+              ) +
+              metricHtml(st.pending_today, 'броней без ответа', '', st.pending_today > 0) +
+              '</div>'
+            : ''
           var row =
             '<div class="channel-block" data-channel-id="' +
             esc(String(ch.chat_id)) +
@@ -1725,19 +1814,149 @@
             '" title="' +
             (ch.status === 'pending' ? 'Ожидает прав бота' : 'Активен') +
             '"></span>' +
-            '<button type="button" class="ch-admins-toggle" aria-expanded="false" aria-label="Администраторы канала">▼</button>' +
             gearBtn +
             '</div>' +
+            metrics +
+            '<button type="button" class="ch-admins-toggle" aria-expanded="false">' +
+            '<span class="ch-admins-toggle-ic">' + miniIcon('users') + '</span>' +
+            '<span class="ch-admins-toggle-text">Администраторы</span>' +
+            '<span class="ch-admins-count"></span>' +
+            '<span class="ch-admins-toggle-add">' + miniIcon('plus') + 'Добавить</span>' +
+            '<span class="ch-admins-toggle-chev">' + miniIcon('chevronRight') + '</span>' +
+            '</button>' +
             '<div class="channel-admins-panel" data-admins-loaded="0"></div>' +
             '</div>'
           list.insertAdjacentHTML('beforeend', row)
         })
       }
 
+      function bookingWaitLabel(iso) {
+        var mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000))
+        if (mins < 1) return { text: 'только что', late: false }
+        if (mins < 60) return { text: mins + ' мин', late: false }
+        var h = Math.floor(mins / 60)
+        return { text: h + ' ч ' + (mins % 60 ? (mins % 60) + ' мин' : '').trim(), late: h >= 2 }
+      }
+
+      function bookingTimeLabel(iso) {
+        var d = new Date(iso)
+        if (isNaN(d.getTime())) return ''
+        return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+      }
+
+      function openBookingPost(b) {
+        var sp = new URLSearchParams(location.search)
+        sp.set('post_id', String(b.post_id))
+        sp.set('chat_id', String(b.chat_id))
+        sp.set('comment_id', String(b.comment_id))
+        location.search = '?' + sp.toString()
+      }
+
+      var bookingsCache = []
+      var bookingsExpanded = false
+
+      function renderBookings(payload) {
+        var host = document.getElementById('homeBookingsList')
+        var countEl = document.getElementById('homeBookingsCount')
+        if (!host) return
+        bookingsCache = payload.items || []
+        var total = typeof payload.total === 'number' ? payload.total : bookingsCache.length
+        if (countEl) {
+          countEl.textContent = String(total)
+          countEl.classList.toggle('warn', total > 0)
+        }
+        if (!bookingsCache.length) {
+          host.innerHTML =
+            '<div class="booking-empty">' + miniIcon('checkCircle') +
+            '<strong>Все брони обработаны</strong>Новые брони из MAX появятся здесь.</div>'
+          return
+        }
+        var shown = bookingsExpanded ? bookingsCache : bookingsCache.slice(0, 3)
+        host.innerHTML =
+          shown
+            .map(function (b, i) {
+              var wait = bookingWaitLabel(b.timestamp)
+              var avInner = b.avatar_url
+                ? '<img src="' + esc(b.avatar_url) + '" alt="" loading="lazy" />'
+                : esc(initials(b.username))
+              var thumb = b.post_photo_url
+                ? '<img class="booking-post-thumb" src="' + esc(b.post_photo_url) + '" alt="" loading="lazy" />'
+                : ''
+              return (
+                '<article class="booking-card" style="--h:' + homeNameHue(b.username) + '" data-idx="' + i + '">' +
+                '<div class="booking-head">' +
+                '<div class="booking-av">' + avInner + '</div>' +
+                '<div class="booking-who"><div class="booking-name">' + esc(b.username || 'Клиент') + '</div>' +
+                '<div class="booking-meta">в ' + esc(bookingTimeLabel(b.timestamp)) + '</div></div>' +
+                '<span class="booking-wait' + (wait.late ? ' late' : '') + '">ждёт ' + esc(wait.text) + '</span>' +
+                '</div>' +
+                '<p class="booking-text">' + esc(b.text || (b.photo_count ? 'Фото' : '…')) + '</p>' +
+                '<div class="booking-post">' + thumb +
+                '<div style="min-width:0;flex:1"><div class="booking-post-title">' + esc(b.post_title) + '</div>' +
+                (b.channel_title ? '<div class="booking-post-channel">' + esc(b.channel_title) + '</div>' : '') +
+                '</div><button type="button" class="booking-reply" data-act="reply">Ответить</button></div>' +
+                '</article>'
+              )
+            })
+            .join('') +
+          (bookingsCache.length > 3 && !bookingsExpanded
+            ? '<button type="button" class="booking-more" data-act="more">Показать все (' + bookingsCache.length + ')</button>'
+            : '')
+      }
+
+      function bindBookingActions() {
+        var host = document.getElementById('homeBookingsList')
+        if (!host || host.dataset.bound === '1') return
+        host.dataset.bound = '1'
+        host.addEventListener('click', function (ev) {
+          var actEl = ev.target.closest('[data-act]') || ev.target.closest('.booking-card')
+          if (!actEl) return
+          var act = actEl.getAttribute('data-act') || 'reply'
+          if (act === 'more') {
+            bookingsExpanded = true
+            renderBookings({ items: bookingsCache, total: bookingsCache.length })
+            return
+          }
+          var card = actEl.closest('.booking-card')
+          var b = card ? bookingsCache[parseInt(card.getAttribute('data-idx'), 10)] : null
+          if (!b) return
+          if (act === 'reply') openBookingPost(b)
+        })
+      }
+
+      function loadPendingBookings(apiUid) {
+        if (apiUid == null || inTelegram || isStaleHomeBoot()) return
+        var host = document.getElementById('homeBookingsList')
+        showHomeSection('homeBookingsBlock', true)
+        if (host && !bookingsCache.length) {
+          host.innerHTML = '<div class="booking-skeleton"></div><div class="booking-skeleton"></div>'
+        }
+        bindBookingActions()
+        apiFetch('/api/pending-bookings?user_id=' + encodeURIComponent(String(apiUid)) + sinceQs(), {
+          headers: homeApiHeaders(false),
+        })
+          .then(function (r) {
+            if (!r.ok) throw new Error('bookings')
+            return r.json()
+          })
+          .then(function (data) {
+            if (isStaleHomeBoot()) return
+            if (data && data.supported === false) {
+              showHomeSection('homeBookingsBlock', false)
+              return
+            }
+            renderBookings(data || {})
+          })
+          .catch(function () {
+            if (isStaleHomeBoot()) return
+            if (host) host.innerHTML = '<div class="booking-empty">Не удалось загрузить брони. Потяните вниз и попробуйте ещё раз.</div>'
+          })
+      }
+
       function reloadHomeChannels(apiUid) {
         if (apiUid == null) return Promise.resolve()
         return apiFetch(
-          '/api/channels?user_id=' + encodeURIComponent(String(apiUid)) + platformQs,
+          '/api/channels?user_id=' + encodeURIComponent(String(apiUid)) + platformQs + sinceQs(),
           { headers: homeApiHeaders(false) }
         )
           .then(function (r) {
@@ -1747,6 +1966,11 @@
           .then(function (data) {
             if (isStaleHomeBoot()) return data
             applyHomeChannelsData(data)
+            if ((data.channels || []).length && !inTelegram) {
+              loadPendingBookings(apiUid)
+            } else {
+              showHomeSection('homeBookingsBlock', false)
+            }
             enrichChannelsLive(apiUid)
             var sel = document.getElementById('linkTgChannelSelect')
             if (sel) {
@@ -1820,41 +2044,6 @@
         }
       }
 
-      apiFetch('/api/settings?user_id=' + encodeURIComponent(String(uid)) + platformQs, {
-        headers: homeApiHeaders(false),
-      })
-        .then(function (r) {
-          if (!r.ok) throw new Error('settings');
-          return r.json();
-        })
-        .then(function (data) {
-          if (isStaleHomeBoot()) return;
-          syncSwitch('comments', data.comments);
-          syncSwitch('notifications', data.notifications);
-          syncSwitch('moderation', data.moderation);
-          syncSwitch('auto_replies', data.auto_replies);
-        })
-        .catch(function () {});
-
-      apiFetch('/api/stats?user_id=' + encodeURIComponent(String(uid)) + platformQs, {
-        headers: homeApiHeaders(false),
-      })
-        .then(function (r) {
-          if (!r.ok) throw new Error('stats');
-          return r.json();
-        })
-        .then(function (s) {
-          if (isStaleHomeBoot()) return;
-          document.getElementById('statCh').textContent = String(s.channels ?? 0);
-          document.getElementById('statPosts').textContent = String(s.posts ?? 0);
-          document.getElementById('statComm').textContent = String(s.comments ?? 0);
-          if (s.bot_nickname) botNick = '@' + String(s.bot_nickname).replace(/^@/, '');
-        })
-        .catch(function () {
-          if (isStaleHomeBoot()) return;
-          setHomeErr('Не удалось загрузить статистику');
-        });
-
       reloadHomeChannels(uid)
         .then(function () {
           if (isStaleHomeBoot()) return;
@@ -1882,46 +2071,22 @@
 
       wireTelegramChannelManualRegister(uid)
 
+      if (!inTelegram) {
+        var refreshBookings = function () {
+          if (isStaleHomeBoot() || document.hidden) return
+          var block = document.getElementById('homeBookingsBlock')
+          if (block && !block.classList.contains('hidden')) loadPendingBookings(uid)
+        }
+        window.setInterval(refreshBookings, 60000)
+        document.addEventListener('visibilitychange', refreshBookings)
+      }
+
       var hint = document.getElementById('connectHint');
       document.getElementById('btnConnect').addEventListener('click', function () {
         hint.textContent = inTelegram
           ? 'Добавьте @commentvmax_bot в Telegram-канал как администратора, затем перезайдите в мини-приложение.'
           : 'Добавь бота ' + botNick + ' в канал как администратора.';
         hint.classList.toggle('show', !hint.classList.contains('show'));
-      });
-
-      var panel = document.getElementById('channelSettingsPanel');
-      document.getElementById('btnChannelSettings').addEventListener('click', function () {
-        var open = !panel.classList.contains('open');
-        panel.classList.toggle('open', open);
-        if (!open) return;
-        apiFetch('/api/channels?user_id=' + encodeURIComponent(String(uid)) + platformQs, {
-          headers: homeApiHeaders(false),
-        })
-          .then(function (r) {
-            return r.json();
-          })
-          .then(function (data) {
-            var arr = data.channels || [];
-            if (!arr.length) {
-              panel.textContent = inTelegram
-                ? 'Сначала добавьте @commentvmax_bot администратором в Telegram-канал.'
-                : 'Сначала подключите бота к каналу. Затем здесь появятся настройки для каждого канала.';
-              return;
-            }
-            panel.innerHTML =
-              '<strong style="color:var(--text)">Каналы</strong><ul style="margin:8px 0 0;padding-left:18px;">' +
-              arr
-                .map(function (ch) {
-                  var t = (ch.title && String(ch.title).trim()) || 'ID ' + ch.chat_id;
-                  return '<li style="margin-bottom:6px;">' + esc(t) + ' — скоро: расширенные настройки.</li>';
-                })
-                .join('') +
-              '</ul>';
-          })
-          .catch(function () {
-            panel.textContent = 'Не удалось загрузить список каналов.';
-          });
       });
 
       var pendingOpenChannelLink = false
@@ -1986,7 +2151,7 @@
               var st = lnk.active ? 'active' : 'pending'
               var meta =
                 (lnk.forward_posts ? 'посты' : '') +
-                (lnk.add_comments_button !== false ? ' · 💬' : '') +
+                (lnk.add_comments_button !== false ? ' · кнопка «Комментарии»' : '') +
                 ' · сегодня ' +
                 String(lnk.forwarded_today || 0)
               host.insertAdjacentHTML(
@@ -2134,7 +2299,7 @@
           if (status.max_linked) {
             var mxName = status.max_account && status.max_account.name ? status.max_account.name : 'MAX'
             row.innerHTML =
-              '<span class="account-pair-status"><span aria-hidden="true">✓</span> MAX привязан · ' +
+              '<span class="account-pair-status">' + miniIcon('checkCircle') + ' MAX привязан · ' +
               esc(mxName) +
               '</span>'
             return
@@ -2153,7 +2318,7 @@
               ? status.telegram_account.name
               : 'Telegram'
           row.innerHTML =
-            '<span class="account-pair-status"><span aria-hidden="true">✓</span> Telegram привязан · ' +
+            '<span class="account-pair-status">' + miniIcon('checkCircle') + ' Telegram привязан · ' +
             esc(tgName) +
             '</span>'
           return
@@ -2162,7 +2327,7 @@
         btnTg.type = 'button'
         btnTg.className = 'btn-pair-peer btn-pair-peer--tg'
         btnTg.id = 'btnPairTelegramAccount'
-        btnTg.innerHTML = '<span aria-hidden="true">✈</span> Связать Telegram'
+        btnTg.innerHTML = miniIcon('plane') + ' Связать Telegram'
         row.appendChild(btnTg)
       }
 
@@ -2449,7 +2614,7 @@
                 return
               }
               if (data.status === 'pending') {
-                preview.textContent = '✓ MAX: «' + (data.max_title || 'канал') + '»'
+                preview.textContent = 'MAX: «' + (data.max_title || 'канал') + '»'
               } else if (data.status === 'awaiting_max_confirm') {
                 preview.textContent = 'Код уже использован — ждёт кнопку в боте MAX'
               } else if (data.status === 'completed') {
@@ -2534,7 +2699,7 @@
           var url = inTelegram ? 'https://t.me/' + nick : 'https://max.ru/' + nick;
           if (gateBtnEl) {
             gateBtnEl.href = url;
-            gateBtnEl.textContent = inTelegram ? '💬 Открыть бота в Telegram' : '💬 Написать боту';
+            gateBtnEl.innerHTML = miniIcon('message') + '<span>' + (inTelegram ? 'Открыть бота в Telegram' : 'Написать боту') + '</span>';
           }
         })
         .catch(function () {
@@ -2713,7 +2878,16 @@
       var postDetailOverlayEl = document.getElementById('postDetailOverlay');
       var postDetailTitleEl = document.getElementById('postDetailTitle');
       var postDetailTextEl = document.getElementById('postDetailText');
-      var postDetailImgEl = document.getElementById('postDetailImg');
+      var postThumbBadgeEl = document.getElementById('postThumbBadge');
+      var postGalleryEl = document.getElementById('postGallery');
+      var postGalleryTrackEl = document.getElementById('postGalleryTrack');
+      var postGalleryCounterEl = document.getElementById('postGalleryCounter');
+      var postGalleryDotsEl = document.getElementById('postGalleryDots');
+      var postGalleryPrevEl = document.getElementById('postGalleryPrev');
+      var postGalleryNextEl = document.getElementById('postGalleryNext');
+      var postGalleryUrls = [];
+      var postGalleryIndex = 0;
+      var postGalleryRaf = 0;
       var postDetailCloseEl = document.getElementById('postDetailClose');
       var postDetailOpenChannelEl = document.getElementById('postDetailOpenChannel');
       var currentPostSnapshot = null;
@@ -2763,6 +2937,7 @@
           }
         }
         if (commentsClosed) {
+          if (typeof window.__miniappCloseEmojiPanel === 'function') window.__miniappCloseEmojiPanel();
           hideReplyBanner();
           clearComposerPhotos();
           clearComposerInput();
@@ -2839,15 +3014,7 @@
           postDetailTextEl.textContent =
             snap.text && snap.text.trim() ? normalizeDisplayText(snap.text) : 'Текст поста отсутствует';
         }
-        if (postDetailImgEl) {
-          if (snap.photo_url) {
-            postDetailImgEl.src = snap.photo_url;
-            postDetailImgEl.classList.add('show');
-          } else {
-            postDetailImgEl.removeAttribute('src');
-            postDetailImgEl.classList.remove('show');
-          }
-        }
+        renderPostGallery(snapshotPhotoUrls(snap));
         if (postDetailOpenChannelEl) {
           if (channelPostUrl) {
             postDetailOpenChannelEl.classList.remove('hidden');
@@ -2858,6 +3025,104 @@
         postDetailOverlayEl.classList.remove('hidden');
         postDetailOverlayEl.classList.add('open');
         postDetailOverlayEl.setAttribute('aria-hidden', 'false');
+        if (postGalleryTrackEl) postGalleryTrackEl.scrollLeft = 0;
+      }
+
+      function snapshotPhotoUrls(snap) {
+        if (snap && Array.isArray(snap.photo_urls) && snap.photo_urls.length) return snap.photo_urls;
+        return snap && snap.photo_url ? [snap.photo_url] : [];
+      }
+
+      function updatePostGalleryUi() {
+        var n = postGalleryUrls.length;
+        if (postGalleryCounterEl) {
+          postGalleryCounterEl.textContent = n > 1 ? postGalleryIndex + 1 + ' / ' + n : '';
+        }
+        if (postGalleryDotsEl) {
+          var dots = postGalleryDotsEl.children;
+          for (var i = 0; i < dots.length; i++) {
+            dots[i].classList.toggle('active', i === postGalleryIndex);
+          }
+        }
+        if (postGalleryPrevEl) postGalleryPrevEl.classList.toggle('disabled', postGalleryIndex <= 0);
+        if (postGalleryNextEl) postGalleryNextEl.classList.toggle('disabled', postGalleryIndex >= n - 1);
+      }
+
+      function scrollPostGalleryTo(idx) {
+        if (!postGalleryTrackEl) return;
+        var n = postGalleryUrls.length;
+        var target = Math.max(0, Math.min(idx, n - 1));
+        postGalleryTrackEl.scrollTo({
+          left: target * postGalleryTrackEl.clientWidth,
+          behavior: 'smooth',
+        });
+      }
+
+      function renderPostGallery(urls) {
+        if (!postGalleryEl || !postGalleryTrackEl) return;
+        postGalleryUrls = urls || [];
+        postGalleryIndex = 0;
+        if (!postGalleryUrls.length) {
+          postGalleryEl.hidden = true;
+          postGalleryTrackEl.innerHTML = '';
+          if (postGalleryDotsEl) postGalleryDotsEl.innerHTML = '';
+          return;
+        }
+        postGalleryEl.hidden = false;
+        postGalleryEl.classList.toggle('single', postGalleryUrls.length < 2);
+        postGalleryTrackEl.innerHTML = postGalleryUrls
+          .map(function (u, i) {
+            return (
+              '<img class="post-gallery-slide" draggable="false" data-idx="' + i + '" src="' + esc(u) +
+              '" alt="Фото ' + (i + 1) + '"' + (i > 0 ? ' loading="lazy"' : '') + ' />'
+            );
+          })
+          .join('');
+        if (postGalleryDotsEl) {
+          postGalleryDotsEl.innerHTML = postGalleryUrls
+            .map(function () {
+              return '<span class="post-gallery-dot"></span>';
+            })
+            .join('');
+        }
+        postGalleryTrackEl.scrollLeft = 0;
+        updatePostGalleryUi();
+      }
+
+      if (postGalleryTrackEl && postGalleryTrackEl.dataset.bound !== '1') {
+        postGalleryTrackEl.dataset.bound = '1';
+        postGalleryTrackEl.addEventListener(
+          'scroll',
+          function () {
+            if (postGalleryRaf) return;
+            postGalleryRaf = requestAnimationFrame(function () {
+              postGalleryRaf = 0;
+              var w = postGalleryTrackEl.clientWidth || 1;
+              var idx = Math.round(postGalleryTrackEl.scrollLeft / w);
+              idx = Math.max(0, Math.min(idx, postGalleryUrls.length - 1));
+              if (idx !== postGalleryIndex) {
+                postGalleryIndex = idx;
+                updatePostGalleryUi();
+              }
+            });
+          },
+          { passive: true },
+        );
+        postGalleryTrackEl.addEventListener('click', function (e) {
+          var slide = e.target.closest ? e.target.closest('.post-gallery-slide') : null;
+          if (!slide) return;
+          openPhotoViewer(postGalleryUrls, Number(slide.getAttribute('data-idx')) || 0);
+        });
+        if (postGalleryPrevEl) {
+          postGalleryPrevEl.addEventListener('click', function () {
+            scrollPostGalleryTo(postGalleryIndex - 1);
+          });
+        }
+        if (postGalleryNextEl) {
+          postGalleryNextEl.addEventListener('click', function () {
+            scrollPostGalleryTo(postGalleryIndex + 1);
+          });
+        }
       }
 
       function hidePostDetailOverlay() {
@@ -2930,7 +3195,7 @@
         feedEl.innerHTML =
           '<div class="post-missing-card">' +
           '<img class="post-missing-illustration" src="/miniapp/assets/post-missing-max.png" alt="Грустный MAX ищет пост" />' +
-          '<div class="post-missing-emoji">🕵️‍♂️</div>' +
+          
           '<div class="post-missing-title">Упс, что я не найду данный пост, эх опять этот МАКС.</div>' +
           '<div class="post-missing-text">Нажмите «Обновить», и я попробую вернуть кнопку именно для этого поста. Без общей паники и системных страшилок.</div>' +
           '<button type="button" class="post-missing-refresh" id="postRecoveryRefreshBtn">Обновить</button>' +
@@ -3002,7 +3267,7 @@
           '<div class="arc-stat"><span class="arc-num">∞</span><span class="arc-lbl">новых постов</span></div>' +
           '<div class="arc-stat"><span class="arc-num">0</span><span class="arc-lbl">шансов вернуть</span></div>' +
           '</div>' +
-          '<button type="button" class="arc-btn" id="archivedBackBtn">← Вернуться назад</button>' +
+          '<button type="button" class="arc-btn" id="archivedBackBtn">' + miniIcon('arrowLeft') + ' Вернуться назад</button>' +
           '</div>';
         document.body.appendChild(el);
         var backBtn = document.getElementById('archivedBackBtn');
@@ -3114,7 +3379,7 @@
         if (!inputEl) return;
         inputEl.style.height = 'auto';
         var next = Math.min(inputEl.scrollHeight, COMPOSER_INPUT_MAX_HEIGHT);
-        inputEl.style.height = Math.max(40, next) + 'px';
+        inputEl.style.height = Math.max(44, next) + 'px';
         inputEl.style.overflowY = inputEl.scrollHeight > COMPOSER_INPUT_MAX_HEIGHT ? 'auto' : 'hidden';
       }
 
@@ -3358,6 +3623,48 @@
             e.stopPropagation();
           });
         }
+        var pvTouch = null;
+        photoViewerOverlayEl.addEventListener(
+          'touchstart',
+          function (e) {
+            if (photoViewerUrls.length < 2 || e.touches.length !== 1) {
+              pvTouch = null;
+              return;
+            }
+            pvTouch = { x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0 };
+            if (photoViewerImgEl) photoViewerImgEl.style.transition = 'none';
+          },
+          { passive: true },
+        );
+        photoViewerOverlayEl.addEventListener(
+          'touchmove',
+          function (e) {
+            if (!pvTouch || !photoViewerImgEl) return;
+            var t = e.touches[0];
+            pvTouch.dx = t.clientX - pvTouch.x;
+            if (Math.abs(pvTouch.dx) > Math.abs(t.clientY - pvTouch.y)) {
+              photoViewerImgEl.style.transform = 'translateX(' + pvTouch.dx + 'px)';
+            }
+          },
+          { passive: true },
+        );
+        function endPhotoViewerSwipe() {
+          if (!pvTouch) return;
+          var dx = pvTouch.dx;
+          pvTouch = null;
+          if (!photoViewerImgEl) return;
+          photoViewerImgEl.style.transition = 'transform 0.2s ease, opacity 0.2s ease';
+          photoViewerImgEl.style.transform = '';
+          if (Math.abs(dx) > 60) {
+            shiftPhotoViewer(dx < 0 ? 1 : -1);
+            photoViewerImgEl.style.opacity = '0';
+            requestAnimationFrame(function () {
+              photoViewerImgEl.style.opacity = '1';
+            });
+          }
+        }
+        photoViewerOverlayEl.addEventListener('touchend', endPhotoViewerSwipe, { passive: true });
+        photoViewerOverlayEl.addEventListener('touchcancel', endPhotoViewerSwipe, { passive: true });
         document.addEventListener('keydown', function (e) {
           if (!photoViewerOverlayEl || photoViewerOverlayEl.classList.contains('hidden')) return;
           if (e.key === 'Escape') closePhotoViewer();
@@ -3375,6 +3682,250 @@
           e.stopPropagation();
           openPhotoViewerFromImg(img);
         });
+      }
+
+
+      var clientCardOverlayEl = document.getElementById('clientCardOverlay');
+      var clientCardBodyEl = document.getElementById('clientCardBody');
+      var clientCardCloseEl = document.getElementById('clientCardClose');
+      var clientCardToken = 0;
+
+      function ccDate(iso) {
+        var d = iso ? new Date(iso) : null;
+        if (!d || isNaN(d.getTime())) return '';
+        return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
+      }
+
+      function ccAgo(iso) {
+        var d = iso ? new Date(iso) : null;
+        if (!d || isNaN(d.getTime())) return '';
+        var days = Math.floor((Date.now() - d.getTime()) / 86400000);
+        if (days < 1) return 'сегодня';
+        if (days === 1) return 'вчера';
+        if (days < 31) return days + ' ' + pluralRu(days, 'день', 'дня', 'дней') + ' назад';
+        var months = Math.floor(days / 30.4);
+        if (months < 12) return months + ' ' + pluralRu(months, 'месяц', 'месяца', 'месяцев') + ' назад';
+        var years = Math.floor(days / 365);
+        return years + ' ' + pluralRu(years, 'год', 'года', 'лет') + ' назад';
+      }
+
+      function ccHeroHtml(name, username, avatarUrl, uid, chipsHtml) {
+        var shown = name || 'Клиент';
+        var avatar = avatarUrl
+          ? '<img src="' + esc(avatarUrl) + '" alt="" />'
+          : esc(initials(shown));
+        return (
+          '<div class="cc-hero" style="--h:' + nameHue(shown) + '">' +
+          '<button type="button" class="cc-avatar' + (avatarUrl ? ' zoomable' : '') + '" id="ccAvatar"' +
+          (avatarUrl ? ' data-photo="' + esc(avatarUrl) + '" aria-label="Открыть фото"' : ' tabindex="-1"') +
+          '>' + avatar + '</button>' +
+          '<div class="cc-name">' + escDisplay(shown) + '</div>' +
+          (username ? '<div class="cc-username">@' + esc(username) + '</div>' : '') +
+          (chipsHtml ? '<div class="cc-chips">' + chipsHtml + '</div>' : '') +
+          '</div>'
+        );
+      }
+
+      function ccRowHtml(icon, tone, label, value, sub, actionsHtml, muted) {
+        return (
+          '<div class="cc-row">' +
+          '<div class="cc-row-ic' + (tone ? ' ' + tone : '') + '">' + miniIcon(icon) + '</div>' +
+          '<div class="cc-row-body">' +
+          '<div class="cc-row-label">' + esc(label) + '</div>' +
+          '<div class="cc-row-value' + (muted ? ' muted' : '') + '">' + value + '</div>' +
+          (sub ? '<div class="cc-row-sub">' + esc(sub) + '</div>' : '') +
+          '</div>' +
+          (actionsHtml ? '<div class="cc-row-actions">' + actionsHtml + '</div>' : '') +
+          '</div>'
+        );
+      }
+
+      function ccPostHtml(p) {
+        var thumb = p.photo_url
+          ? '<img src="' + esc(p.photo_url) + '" alt="" loading="lazy" />'
+          : miniIcon('image');
+        var n = p.comments_count || 0;
+        return (
+          '<div class="cc-item' + (p.is_booking ? ' booking' : '') + '">' +
+          '<div class="cc-item-thumb">' + thumb + '</div>' +
+          '<div class="cc-item-body">' +
+          '<div class="cc-item-title">' + escDisplay(p.title || 'Пост') + '</div>' +
+          '<div class="cc-item-meta">' +
+          (p.is_booking
+            ? '<span class="cc-tag booking">Бронь</span>'
+            : '<span class="cc-tag">Комментарий</span>') +
+          '<span>' + esc(ccDate(p.first_comment_at)) + '</span>' +
+          (n > 1 ? '<span>' + n + ' ' + pluralRu(n, 'сообщение', 'сообщения', 'сообщений') + '</span>' : '') +
+          '</div>' +
+          (p.last_comment_text ? '<div class="cc-item-quote">«' + escDisplay(p.last_comment_text) + '»</div>' : '') +
+          '</div>' +
+          '</div>'
+        );
+      }
+
+      function renderClientCard(d) {
+        var chips = '';
+        if (d.is_owner) chips += '<span class="cc-chip accent">' + miniIcon('shield') + 'Владелец</span>';
+        else if (d.is_admin) chips += '<span class="cc-chip accent">' + miniIcon('shield') + 'Админ</span>';
+        var src = d.source === 'telegram' ? 'Telegram' : d.source === 'vk' ? 'ВКонтакте' : 'MAX';
+        chips += '<span class="cc-chip">' + esc(src) + '</span>';
+        chips += '<span class="cc-chip">ID ' + esc(String(d.user_id)) + '</span>';
+
+        var phoneActions = d.phone
+          ? '<button type="button" class="cc-icon-btn" data-cc-copy="' + esc(d.phone) + '" aria-label="Скопировать номер">' + miniIcon('copy') + '</button>' +
+            '<a class="cc-icon-btn" href="tel:' + esc(d.phone) + '" aria-label="Позвонить">' + miniIcon('phone') + '</a>'
+          : '';
+        var rows = ccRowHtml(
+          'phone', 'teal', 'Телефон',
+          d.phone ? esc(d.phone) : 'Не указан',
+          d.phone ? '' : 'Клиент ещё не делился номером с ботом',
+          phoneActions, !d.phone
+        );
+        if (d.subscribed_at) {
+          rows += ccRowHtml('calendar', '', 'Подписан на канал', esc(ccDate(d.subscribed_at)), ccAgo(d.subscribed_at), '', false);
+        } else {
+          rows += ccRowHtml(
+            'calendar', '', 'Подписан на канал', 'Нет данных',
+            d.first_seen_at ? 'В комментариях с ' + ccDate(d.first_seen_at) : '', '', true
+          );
+        }
+        if (d.last_activity_at) {
+          rows += ccRowHtml('activity', '', 'Последняя активность', esc(ccDate(d.last_activity_at)), ccAgo(d.last_activity_at), '', false);
+        }
+
+        var st = d.stats || {};
+        var stats =
+          '<div class="cc-stats">' +
+          '<div class="cc-stat hl"><b>' + (st.bookings || 0) + '</b><span>' + pluralRu(st.bookings || 0, 'бронь', 'брони', 'броней') + '</span></div>' +
+          '<div class="cc-stat"><b>' + (st.posts || 0) + '</b><span>' + pluralRu(st.posts || 0, 'товар', 'товара', 'товаров') + '</span></div>' +
+          '<div class="cc-stat"><b>' + (st.comments || 0) + '</b><span>' + pluralRu(st.comments || 0, 'комментарий', 'комментария', 'комментариев') + '</span></div>' +
+          '</div>';
+
+        var posts = Array.isArray(d.posts) ? d.posts : [];
+        var list = posts.length
+          ? '<div class="cc-list">' + posts.map(ccPostHtml).join('') + '</div>'
+          : '<div class="cc-empty">Пока нет комментариев к товарам</div>';
+
+        clientCardBodyEl.innerHTML =
+          ccHeroHtml(d.name, d.username, d.avatar_url, d.user_id, chips) +
+          stats +
+          '<div class="cc-section-title">Контакты</div><div class="cc-info">' + rows + '</div>' +
+          '<div class="cc-section-title">Брони и товары</div>' + list;
+      }
+
+      function closeClientCard() {
+        if (!clientCardOverlayEl) return;
+        clientCardToken++;
+        clientCardOverlayEl.classList.add('hidden');
+        clientCardOverlayEl.classList.remove('open');
+        clientCardOverlayEl.setAttribute('aria-hidden', 'true');
+      }
+
+      function openClientCard(clientId, nameHint, avatarHint) {
+        if (!isAdmin || !clientCardOverlayEl || !clientCardBodyEl) return;
+        var token = ++clientCardToken;
+        clientCardBodyEl.innerHTML =
+          ccHeroHtml(nameHint, '', avatarHint, clientId, '') +
+          '<div class="cc-skel"></div><div class="cc-skel"></div><div class="cc-skel"></div>';
+        clientCardOverlayEl.classList.remove('hidden');
+        clientCardOverlayEl.classList.add('open');
+        clientCardOverlayEl.setAttribute('aria-hidden', 'false');
+        var ids = resolveLookupIds();
+        var url =
+          '/api/client-card?user_id=' + encodeURIComponent(String(userId || '')) +
+          '&client_id=' + encodeURIComponent(String(clientId)) +
+          '&chat_id=' + encodeURIComponent(String(ids.chatId || chatId || '')) +
+          (inTelegram ? '&platform=telegram' : '');
+        apiFetch(url, { headers: miniappLookupHeaders() })
+          .then(function (r) {
+            return r.json().then(
+              function (j) { return { ok: r.ok, status: r.status, data: j }; },
+              function () { return { ok: false, status: r.status, data: null }; }
+            );
+          })
+          .then(function (res) {
+            if (token !== clientCardToken) return;
+            if (res.ok && res.data) {
+              renderClientCard(res.data);
+              return;
+            }
+            var msg =
+              res.status === 403
+                ? 'Карточка клиента доступна только администраторам канала'
+                : res.status === 404
+                  ? 'Клиент не найден'
+                  : 'Не удалось загрузить карточку. Попробуйте ещё раз';
+            clientCardBodyEl.innerHTML =
+              ccHeroHtml(nameHint, '', avatarHint, clientId, '') +
+              '<div class="cc-error">' + esc(msg) + '</div>';
+          })
+          .catch(function () {
+            if (token !== clientCardToken) return;
+            clientCardBodyEl.innerHTML =
+              ccHeroHtml(nameHint, '', avatarHint, clientId, '') +
+              '<div class="cc-error">Не удалось загрузить карточку. Проверьте соединение</div>';
+          });
+      }
+
+      function copyClientPhone(phone) {
+        function done() { showToast('Номер скопирован'); }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(phone).then(done, function () { showToast('Не удалось скопировать'); });
+          return;
+        }
+        try {
+          var ta = document.createElement('textarea');
+          ta.value = phone;
+          ta.style.cssText = 'position:fixed;opacity:0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          done();
+        } catch (e) {
+          showToast('Не удалось скопировать');
+        }
+      }
+
+      if (clientCardOverlayEl && clientCardOverlayEl.dataset.bound !== '1') {
+        clientCardOverlayEl.dataset.bound = '1';
+        clientCardOverlayEl.addEventListener('click', function (e) {
+          if (e.target === clientCardOverlayEl) {
+            closeClientCard();
+            return;
+          }
+          var copyBtn = e.target.closest ? e.target.closest('[data-cc-copy]') : null;
+          if (copyBtn) {
+            copyClientPhone(copyBtn.getAttribute('data-cc-copy'));
+            return;
+          }
+          var av = e.target.closest ? e.target.closest('#ccAvatar') : null;
+          if (av && av.getAttribute('data-photo')) {
+            openPhotoViewer([av.getAttribute('data-photo')], 0);
+          }
+        });
+        if (clientCardCloseEl) clientCardCloseEl.addEventListener('click', closeClientCard);
+        document.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape' && clientCardOverlayEl.classList.contains('open')) closeClientCard();
+        });
+      }
+
+      if (feedEl && feedEl.dataset.clientCardBound !== '1') {
+        feedEl.dataset.clientCardBound = '1';
+        var onClientAvatar = function (e) {
+          var av = e.target.closest ? e.target.closest('.av-clickable[data-client-id]') : null;
+          if (!av) return;
+          if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
+          e.preventDefault();
+          e.stopPropagation();
+          openClientCard(
+            av.getAttribute('data-client-id'),
+            av.getAttribute('data-client-name') || '',
+            av.getAttribute('data-client-avatar') || ''
+          );
+        };
+        feedEl.addEventListener('click', onClientAvatar);
+        feedEl.addEventListener('keydown', onClientAvatar);
       }
 
       function renderComposerAttachments() {
@@ -3396,7 +3947,7 @@
               '" />' +
               '<button type="button" data-remove-photo="' +
               idx +
-              '" aria-label="Удалить фото">×</button>' +
+              '" aria-label="Удалить фото">' + miniIcon('x') + '</button>' +
               '</div>'
             );
           })
@@ -3507,9 +4058,82 @@
 
       resizeComposerInput();
 
+      function pluralRu(n, one, few, many) {
+        var m10 = n % 10;
+        var m100 = n % 100;
+        if (m10 === 1 && m100 !== 11) return one;
+        if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+        return many;
+      }
+
       function updateBadgeFromCount(n) {
         var v = typeof n === 'number' && n >= 0 ? n : knownIds.size;
-        countBadgeEl.textContent = 'Комментарии: ' + String(v);
+        countBadgeEl.textContent =
+          v === 0
+            ? 'Пока без комментариев'
+            : v + ' ' + pluralRu(v, 'комментарий', 'комментария', 'комментариев');
+      }
+
+      function emptyFeedHtml() {
+        return (
+          '<div class="feed-empty">' +
+          '<div class="feed-empty-icon" aria-hidden="true">' +
+          miniIcon('messages') +
+          '</div>' +
+          '<div class="feed-empty-title">Пока нет комментариев</div>' +
+          '<div class="feed-empty-sub">Начните обсуждение первым — напишите комментарий ниже</div>' +
+          '</div>'
+        );
+      }
+
+      /** Подряд идущие сообщения одного автора (до 5 минут) визуально склеиваются в серию. */
+      var GROUP_WINDOW_MS = 5 * 60 * 1000;
+      var regroupQueued = false;
+
+      function regroupFeed() {
+        regroupQueued = false;
+        if (!feedEl) return;
+        var groups = feedEl.querySelectorAll('.comment-group');
+        var prev = null;
+        for (var i = 0; i < groups.length; i++) {
+          var g = groups[i];
+          g.classList.remove('grp-cont', 'grp-more');
+          var isUser = !!g.querySelector('.msg-user');
+          if (
+            isUser &&
+            prev &&
+            g.previousElementSibling === prev &&
+            !prev.classList.contains('has-channel-reply') &&
+            prev.getAttribute('data-author') &&
+            prev.getAttribute('data-author') === g.getAttribute('data-author') &&
+            prev.getAttribute('data-date-key') === g.getAttribute('data-date-key') &&
+            Math.abs(Number(g.getAttribute('data-ts')) - Number(prev.getAttribute('data-ts'))) <= GROUP_WINDOW_MS
+          ) {
+            g.classList.add('grp-cont');
+            prev.classList.add('grp-more');
+          }
+          prev = isUser ? g : null;
+        }
+      }
+
+      function scheduleRegroup() {
+        if (regroupQueued) return;
+        regroupQueued = true;
+        window.requestAnimationFrame(regroupFeed);
+      }
+
+      if (feedEl && typeof MutationObserver === 'function') {
+        new MutationObserver(scheduleRegroup).observe(feedEl, { childList: true });
+      }
+
+      function nameHue(name) {
+        var str = String(name || '');
+        var h = 0;
+        for (var i = 0; i < str.length; i++) {
+          h = (h * 31 + str.charCodeAt(i)) >>> 0;
+        }
+        var palette = [205, 228, 258, 286, 318, 346, 14, 164, 186];
+        return palette[h % palette.length];
       }
 
       function setChannelHeader(title, avatarUrl) {
@@ -3727,7 +4351,7 @@
         var lastCls = isLastReply ? ' msg-channel-last' : '';
         var stackCls = showChannelAvatar ? '' : ' msg-channel-stacked';
         var nameHtml = showChannelAvatar
-          ? '<div class="tg-name">' + replyLabel + '</div>'
+          ? '<div class="tg-name">' + replyLabel + miniIcon('badgeCheck', 'ic-verified') + '</div>'
           : '';
         var quoteHtml = '';
         if (replyToUsername || replyToText) {
@@ -3798,6 +4422,21 @@
         );
       }
 
+      function clientAvatarAttrs(c) {
+        if (!isAdmin || c.user_id == null || c.source === 'vk') return '"';
+        var cidStr = String(c.comment_id || '');
+        if (cidStr.indexOf('temp-') === 0) return '"';
+        return (
+          ' av-clickable" role="button" tabindex="0" aria-label="Карточка клиента" data-client-id="' +
+          esc(String(c.user_id)) +
+          '" data-client-name="' +
+          esc(String(c.username || '')) +
+          '" data-client-avatar="' +
+          esc(String(resolveCommentAvatarUrl(c) || '')) +
+          '"'
+        );
+      }
+
       function buildUserBlock(c) {
         if (c.posted_as_channel) {
           return buildChannelOnlyCommentGroup(c);
@@ -3857,20 +4496,28 @@
             return r && r.from_telegram;
           });
         var answeredTgBadge = answeredInTg
-          ? '<div class="tg-answered-badge">' + escDisplay('✅ Отвечено в Telegram') + '</div>'
+          ? '<div class="tg-answered-badge">' + miniIcon('checkCircle') + '<span>Отвечено в Telegram</span>' + '</div>'
           : '';
         return (
           '<div class="comment-group' +
           groupExtraCls +
           '" data-comment-id="' +
           esc(c.comment_id) +
+          '" data-author="' +
+          esc(String(c.user_id != null ? c.user_id : c.username || '')) +
+          '" data-ts="' +
+          (cts ? cts.getTime() : 0) +
+          '" style="--h:' +
+          nameHue(c.username || c.user_id) +
           '"' +
           dkAttr +
           '>' +
           '<div class="' +
           userMsgCls +
           '">' +
-          '<div class="av av-u">' +
+          '<div class="av av-u' +
+          clientAvatarAttrs(c) +
+          '>' +
           av +
           '</div>' +
           '<div class="tg-bubble bubble-u">' +
@@ -4263,7 +4910,7 @@
                 bumpCommentCount(-1);
               }
               if (!feedEl.querySelector('.comment-group')) {
-                feedEl.innerHTML = '<div class="feed-empty">Пока нет комментариев</div>';
+                feedEl.innerHTML = emptyFeedHtml();
               }
             });
           }
@@ -4368,7 +5015,7 @@
         knownIds.clear();
         feedEl.innerHTML = '';
         if (!list.length) {
-          feedEl.innerHTML = '<div class="feed-empty">Пока нет комментариев</div>';
+          feedEl.innerHTML = emptyFeedHtml();
           return;
         }
         var frag = document.createDocumentFragment();
@@ -4404,7 +5051,7 @@
           }
         });
         if (!feedEl.querySelector('.comment-group') && list.length === 0) {
-          feedEl.innerHTML = '<div class="feed-empty">Пока нет комментариев</div>';
+          feedEl.innerHTML = emptyFeedHtml();
         }
         appendNewOnly(list);
       }
@@ -4551,8 +5198,19 @@
         currentPostSnapshot = {
           text: p.text || '',
           photo_url: p.photo_url || null,
+          photo_urls:
+            Array.isArray(p.photo_urls) && p.photo_urls.length
+              ? p.photo_urls
+              : p.photo_url
+                ? [p.photo_url]
+                : [],
           channel_title: p.channel_title || '',
         };
+        if (postThumbBadgeEl) {
+          var extraPhotos = currentPostSnapshot.photo_urls.length - 1;
+          postThumbBadgeEl.hidden = extraPhotos < 1;
+          postThumbBadgeEl.textContent = extraPhotos > 0 ? '+' + extraPhotos : '';
+        }
         postPreviewTextEl.textContent =
           p.text && p.text.trim() ? normalizeDisplayText(p.text) : '\u00a0';
         if (p.photo_url) {
@@ -5098,6 +5756,219 @@
           }
         });
       }
+
+      /* ——— Emoji picker (как в Telegram): панель вместо клавиатуры, недавние, поиск по разделам ——— */
+      var EMOJI_CATEGORIES = [
+        { id: 'smileys', title: 'Смайлы', icon: 'smile', list: '😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😗 😙 😚 😋 😛 😝 😜 🤪 🤨 🧐 🤓 😎 🤩 🥳 😏 😒 😞 😔 😟 😕 🙁 ☹️ 😣 😖 😫 😩 🥺 😢 😭 😤 😠 😡 🤬 🤯 😳 🥵 🥶 😱 😨 😰 😥 😓 🤗 🤔 🤭 🤫 🤥 😶 😐 😑 😬 🙄 😯 😦 😧 😮 😲 😴 🤤 😪 😵 🤐 🥴 🤢 🤮 🤧 😷 🤒 🤕 🤑 🤠 😈 👿 👹 👺 🤡 💩 👻 💀 ☠️ 👽 👾 🤖 🎃 😺 😸 😹 😻 😼 😽 🙀 😿 😾' },
+        { id: 'people', title: 'Люди и жесты', icon: 'hand', list: '👋 🤚 🖐 ✋ 🖖 👌 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 ✍️ 💅 🤳 💪 👀 👁 👅 👄 🧠 👶 🧒 👦 👧 🧑 👨 👩 🧓 👴 👵 🙍 🙎 🙅 🙆 💁 🙋 🙇 🤦 🤷 💆 💇 🚶 🏃 💃 🕺 👯 🧘' },
+        { id: 'nature', title: 'Животные и природа', icon: 'paw', list: '🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🙈 🙉 🙊 🐔 🐧 🐦 🐤 🦆 🦅 🦉 🦇 🐺 🐗 🐴 🦄 🐝 🐛 🦋 🐌 🐞 🐜 🐢 🐍 🦎 🐙 🦑 🦀 🐠 🐟 🐬 🐳 🐋 🦈 🐊 🐅 🐆 🦓 🐘 🦒 🐪 🐕 🐈 🐓 🦃 🕊 🐇 🐿 🌵 🎄 🌲 🌳 🌴 🌱 🌿 ☘️ 🍀 🍁 🍂 🍃 🌺 🌻 🌹 🥀 🌷 🌼 🌸 💐 🌞 🌝 🌙 ⭐ 🌟 ✨ ⚡ 🔥 🌈 ☀️ ⛅ ☁️ ❄️ ☃️ 💧 🌊' },
+        { id: 'food', title: 'Еда и напитки', icon: 'utensils', list: '🍏 🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🍈 🍒 🍑 🥭 🍍 🥥 🥝 🍅 🥑 🍆 🥔 🥕 🌽 🌶 🥒 🥦 🍄 🥜 🌰 🍞 🥐 🥖 🥨 🧀 🍖 🍗 🥩 🥓 🍔 🍟 🍕 🌭 🥪 🌮 🌯 🥗 🍝 🍜 🍲 🍛 🍣 🍱 🥟 🍤 🍙 🍚 🍘 🍥 🍦 🍧 🍨 🍩 🍪 🎂 🍰 🧁 🥧 🍫 🍬 🍭 🍮 🍯 🍼 🥛 ☕ 🍵 🍶 🍾 🍷 🍸 🍹 🍺 🍻 🥂 🥃 🥤 🍽 🍴 🥄' },
+        { id: 'activity', title: 'Активности', icon: 'trophy', list: '⚽ 🏀 🏈 ⚾ 🎾 🏐 🏉 🎱 🏓 🏸 🥅 🏒 🏏 ⛳ 🏹 🎣 🥊 🥋 ⛸ 🎿 🏂 🏋️ 🤸 🏆 🥇 🥈 🥉 🏅 🎖 🎗 🎫 🎟 🎪 🎭 🎨 🎬 🎤 🎧 🎼 🎹 🥁 🎷 🎺 🎸 🎻 🎲 🎯 🎳 🎮 🎰 🧩' },
+        { id: 'travel', title: 'Путешествия', icon: 'car', list: '🚗 🚕 🚙 🚌 🚎 🏎 🚓 🚑 🚒 🚐 🚚 🚛 🚜 🛵 🏍 🚲 🛴 🚨 🚔 🚍 🚘 🚖 🚡 🚠 🚟 🚃 🚋 🚞 🚝 🚄 🚅 🚈 🚂 ✈️ 🛫 🛬 🚀 🛸 🚁 ⛵ 🚤 🛥 🚢 ⚓ 🚧 ⛽ 🚏 🚦 🏠 🏡 🏢 🏬 🏥 🏦 🏨 🏪 🏫 🏰 🗼 🗽 ⛪ 🕌 ⛲ ⛺ 🌁 🌃 🌄 🌅 🌆 🌇 🌉 🎠 🎡 🎢 🗺 🏖 🏝 🏔 🗻' },
+        { id: 'objects', title: 'Предметы', icon: 'lightbulb', list: '⌚ 📱 💻 ⌨️ 🖥 🖨 🖱 💽 💾 📷 📸 📹 🎥 📞 ☎️ 📺 📻 ⏰ ⌛ 🔋 🔌 💡 🔦 🕯 💸 💵 💴 💶 💷 💰 💳 💎 ⚖️ 🔧 🔨 ⚒ 🛠 ⛏ 🔩 ⚙️ 🔫 💣 🔪 🛡 🔮 💈 🔭 🔬 💊 💉 🧬 🌡 🧹 🧺 🧻 🚽 🚿 🛁 🔑 🗝 🚪 🛋 🛏 🎁 🎈 🎉 🎊 🎀 ✉️ 📩 📦 📫 📝 📁 📅 📌 📍 📎 ✂️ 🔒 🔓 🔔 🔕 📣 📢' },
+        { id: 'symbols', title: 'Символы', icon: 'heart', list: '❤️ 🧡 💛 💚 💙 💜 🖤 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝 💟 ☮️ ✝️ ☪️ ☯️ ♈ ♉ ♊ ♋ ♌ ♍ ♎ ♏ ♐ ♑ ♒ ♓ 🆘 ❌ ⭕ 🛑 ⛔ 📛 🚫 💯 💢 ♨️ ❗ ❕ ❓ ❔ ‼️ ⁉️ ⚠️ ✅ ✔️ ☑️ ❎ ➕ ➖ ➗ ✖️ ➰ 〰️ ➡️ ⬅️ ⬆️ ⬇️ ↗️ ↘️ ↙️ ↖️ 🔄 🔁 🔙 🔚 🔛 🔜 🔝 ♻️ 🔱 ©️ ®️ ™️ 🆗 🆕 🆒 🆓 🔴 🔵 ⚫ ⚪ 🔶 🔷 🔺 🔻 ▶️ ⏸ ⏹ 🎵 🎶 ➿ 🏁 🚩 🏳️ 🏴' },
+      ];
+      var EMOJI_RECENT_KEY = 'commentbot_recent_emoji';
+      var EMOJI_RECENT_MAX = 24;
+
+      function readRecentEmoji() {
+        try {
+          var raw = JSON.parse(localStorage.getItem(EMOJI_RECENT_KEY) || '[]');
+          return Array.isArray(raw)
+            ? raw.filter(function (x) { return typeof x === 'string' && x; }).slice(0, EMOJI_RECENT_MAX)
+            : [];
+        } catch (e) {
+          return [];
+        }
+      }
+
+      function pushRecentEmoji(ch) {
+        var list = readRecentEmoji().filter(function (x) { return x !== ch; });
+        list.unshift(ch);
+        try {
+          localStorage.setItem(EMOJI_RECENT_KEY, JSON.stringify(list.slice(0, EMOJI_RECENT_MAX)));
+        } catch (e) {}
+      }
+
+      function initEmojiPicker() {
+        var btn = document.getElementById('emojiBtn');
+        var panel = document.getElementById('emojiPanel');
+        if (!btn || !panel || !inputEl || btn.dataset.bound === '1') return;
+        btn.dataset.bound = '1';
+        var tabsEl = panel.querySelector('.emoji-tabs');
+        var scrollEl = panel.querySelector('.emoji-scroll');
+        var delBtn = document.getElementById('emojiDelete');
+        var built = false;
+        var isOpen = false;
+        var tabButtons = {};
+
+        function sectionHtml(id, title, items) {
+          return (
+            '<section class="emoji-section" data-cat="' + id + '">' +
+            '<div class="emoji-cat-title">' + esc(title) + '</div>' +
+            '<div class="emoji-grid">' +
+            items.map(function (ch) {
+              return '<button type="button" class="emoji-item" data-emoji="' + ch + '" aria-label="' + ch + '">' + ch + '</button>';
+            }).join('') +
+            '</div></section>'
+          );
+        }
+
+        function renderRecent() {
+          var recent = readRecentEmoji();
+          var host = scrollEl.querySelector('[data-cat="recent"]');
+          if (host && host.parentNode) host.parentNode.removeChild(host);
+          if (!recent.length) {
+            if (tabButtons.recent) tabButtons.recent.hidden = true;
+            return;
+          }
+          if (tabButtons.recent) tabButtons.recent.hidden = false;
+          scrollEl.insertAdjacentHTML('afterbegin', sectionHtml('recent', 'Недавние', recent));
+        }
+
+        function setActiveTab(id) {
+          Object.keys(tabButtons).forEach(function (k) {
+            tabButtons[k].classList.toggle('active', k === id);
+          });
+        }
+
+        function build() {
+          if (built) return;
+          built = true;
+          var cats = [{ id: 'recent', title: 'Недавние', icon: 'clock' }].concat(EMOJI_CATEGORIES);
+          tabsEl.innerHTML = cats.map(function (c) {
+            return '<button type="button" class="emoji-tab" data-tab="' + c.id + '" aria-label="' + esc(c.title) + '">' + miniIcon(c.icon) + '</button>';
+          }).join('');
+          cats.forEach(function (c) { tabButtons[c.id] = tabsEl.querySelector('[data-tab="' + c.id + '"]'); });
+          scrollEl.innerHTML = EMOJI_CATEGORIES.map(function (c) {
+            return sectionHtml(c.id, c.title, c.list.split(/\s+/).filter(Boolean));
+          }).join('');
+          renderRecent();
+        }
+
+        function currentSectionId() {
+          var secs = scrollEl.querySelectorAll('.emoji-section');
+          var top = scrollEl.scrollTop + 12;
+          var active = secs.length ? secs[0].getAttribute('data-cat') : '';
+          for (var i = 0; i < secs.length; i++) {
+            if (secs[i].offsetTop <= top) active = secs[i].getAttribute('data-cat');
+          }
+          return active;
+        }
+
+        function fireInput() {
+          inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+
+        function insertEmoji(ch) {
+          var start = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : inputEl.value.length;
+          var end = typeof inputEl.selectionEnd === 'number' ? inputEl.selectionEnd : start;
+          inputEl.setRangeText(ch, start, end, 'end');
+          fireInput();
+          pushRecentEmoji(ch);
+        }
+
+        function deleteBeforeCaret() {
+          var start = inputEl.selectionStart;
+          var end = inputEl.selectionEnd;
+          if (typeof start !== 'number') return;
+          if (start !== end) {
+            inputEl.setRangeText('', start, end, 'end');
+          } else if (start > 0) {
+            var before = inputEl.value.slice(0, start);
+            var parts;
+            if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+              parts = Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(before)).map(function (x) { return x.segment; });
+            } else {
+              parts = Array.from(before);
+            }
+            var cut = parts.length ? parts[parts.length - 1].length : 1;
+            inputEl.setRangeText('', start - cut, start, 'end');
+          }
+          fireInput();
+        }
+
+        function setOpen(next) {
+          next = !!next && !commentsClosed;
+          if (next === isOpen) return;
+          var follow = isFeedNearBottom();
+          isOpen = next;
+          if (next) {
+            build();
+            renderRecent();
+            panel.hidden = false;
+            btn.setAttribute('aria-expanded', 'true');
+            btn.setAttribute('aria-label', 'Клавиатура');
+            btn.innerHTML = miniIcon('keyboard');
+            var sel = inputEl.selectionStart;
+            inputEl.blur();
+            try { inputEl.setSelectionRange(sel, sel); } catch (e) {}
+            scrollEl.scrollTop = 0;
+            setActiveTab(currentSectionId());
+          } else {
+            panel.hidden = true;
+            btn.setAttribute('aria-expanded', 'false');
+            btn.setAttribute('aria-label', 'Эмодзи');
+            btn.innerHTML = miniIcon('smile');
+          }
+          if (follow) window.setTimeout(scrollToBottom, 30);
+        }
+
+        btn.innerHTML = miniIcon('smile');
+        btn.addEventListener('click', function () {
+          if (isOpen) {
+            setOpen(false);
+            inputEl.focus();
+          } else {
+            setOpen(true);
+          }
+        });
+        inputEl.addEventListener('focus', function () {
+          if (isOpen) setOpen(false);
+        });
+        window.__miniappCloseEmojiPanel = function () { setOpen(false); };
+
+        tabsEl.addEventListener('click', function (e) {
+          var t = e.target.closest ? e.target.closest('[data-tab]') : null;
+          if (!t) return;
+          var sec = scrollEl.querySelector('[data-cat="' + t.getAttribute('data-tab') + '"]');
+          if (sec) scrollEl.scrollTo ? scrollEl.scrollTo({ top: sec.offsetTop - 4, behavior: 'smooth' }) : (scrollEl.scrollTop = sec.offsetTop - 4);
+        });
+        var spyTimer = null;
+        scrollEl.addEventListener('scroll', function () {
+          if (spyTimer) return;
+          spyTimer = window.setTimeout(function () {
+            spyTimer = null;
+            setActiveTab(currentSectionId());
+          }, 60);
+        }, { passive: true });
+        scrollEl.addEventListener('click', function (e) {
+          var it = e.target.closest ? e.target.closest('[data-emoji]') : null;
+          if (!it) return;
+          insertEmoji(it.getAttribute('data-emoji'));
+        });
+
+        var delTimer = null;
+        var delRepeat = null;
+        function stopDelete() {
+          if (delTimer) window.clearTimeout(delTimer);
+          if (delRepeat) window.clearInterval(delRepeat);
+          delTimer = delRepeat = null;
+        }
+        delBtn.addEventListener('pointerdown', function (e) {
+          e.preventDefault();
+          deleteBeforeCaret();
+          stopDelete();
+          delTimer = window.setTimeout(function () {
+            delRepeat = window.setInterval(deleteBeforeCaret, 55);
+          }, 380);
+        });
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) {
+          delBtn.addEventListener(ev, stopDelete);
+        });
+
+      }
+
       inputEl.addEventListener('input', function () {
         resizeComposerInput();
         updateSendEnabled();
@@ -5108,6 +5979,7 @@
           if (inputEl.value.trim() || pendingPhotoFiles.length > 0) submitComment();
         }
       });
+      initEmojiPicker();
 
       updateSendEnabled();
 

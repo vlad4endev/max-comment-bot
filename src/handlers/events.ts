@@ -28,6 +28,7 @@ import { finalizeChannelLinkDraftInMax } from '../services/channelLinkService'
 import { channelRegistry } from '../services/channelRegistry'
 import { fullyDisconnectRegisteredChannel } from '../services/channelFullDisconnect'
 import { resolveChannelChatIdFromInviteParam } from '../services/resolveChannelChatId'
+import { clientContactStore } from '../services/clientContactStore'
 import { commentStore } from '../services/commentStore'
 import { completeAccountPairingFromMax, isAccountPairStartPayload } from '../services/accountPairingService'
 import { notifyAllAdmins, type SendMessageExtra } from '../services/notificationService'
@@ -558,6 +559,32 @@ async function handleBotDisconnected(
 
 export { clearAdminJoinNotifiedForChannel } from '../services/channelAdminJoinNotified'
 
+/**
+ * Remember the phone number a user shared with the bot (MAX «Поделиться контактом»).
+ * Only the sender's own contact card is accepted (`tam_info.user_id` must match the sender).
+ */
+function captureSharedContact(
+  contactInfo: { tel?: string; fullName?: string } | undefined,
+  message: Message,
+  senderUserId: number,
+): void {
+  if (!contactInfo?.tel) {
+    return
+  }
+  const card = message.body.attachments?.find((att) => att.type === 'contact')
+  const ownerId = card && card.type === 'contact' ? card.payload.tam_info?.user_id : undefined
+  if (ownerId !== senderUserId) {
+    return
+  }
+  try {
+    if (clientContactStore.upsert(senderUserId, contactInfo.tel, contactInfo.fullName)) {
+      logger.info('clientContact: phone saved', { userId: senderUserId })
+    }
+  } catch (err: unknown) {
+    logger.warn('clientContact: save failed', { userId: senderUserId, err })
+  }
+}
+
 export function registerEventHandlers(bot: Bot): void {
   bot.on('bot_added', async (ctx) => {
     const { chat_id: channelChatId, is_channel: isChannel } = ctx.update
@@ -992,6 +1019,8 @@ export function registerEventHandlers(bot: Bot): void {
     const chatId = resolveMessageChatId(message, user.user_id)
     const text = message.body.text?.trim() ?? ''
     const isPrivateDialog = message.recipient?.chat_type === 'dialog'
+
+    captureSharedContact(ctx.contactInfo, message, user.user_id)
 
     logger.info('message_created received', {
       chatType: message.recipient?.chat_type,
