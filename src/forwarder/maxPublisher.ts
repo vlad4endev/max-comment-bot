@@ -2,9 +2,9 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import axios from 'axios'
-import FormData from 'form-data'
 
 import { formatAxiosRequestError } from '../utils/axiosApiError'
+import { uploadToMaxCdn } from '../utils/maxMediaUpload'
 import { prepareMessengerHtmlText } from '../utils/messengerHtml'
 import { imageUploadName, resolveTgDocumentKind, videoUploadName } from '../utils/tgDocumentKind'
 
@@ -53,18 +53,16 @@ async function uploadBufferToMax(
       headers: maxAuthHeaders(token),
       timeout: MAX_UPLOAD_TIMEOUT_MS,
     })
-    const uploadUrl = slot.data.url
-    const uploadToken = slot.data.token
-    const form = new FormData()
-    form.append('data', buffer, { filename, contentType })
-    await axios.post(uploadUrl, form, {
-      headers: form.getHeaders(),
-      timeout: MAX_UPLOAD_TIMEOUT_MS,
+    return await uploadToMaxCdn({
+      uploadUrl: slot.data.url,
+      slotToken: slot.data.token,
+      type,
+      buffer,
+      filename,
+      contentType,
+      timeoutMs: MAX_UPLOAD_TIMEOUT_MS,
+      maxBytes: Number.MAX_SAFE_INTEGER,
     })
-    if (!uploadToken) {
-      throw new Error('MAX upload: missing token in uploads response')
-    }
-    return uploadToken
   } catch (err: unknown) {
     throw new Error(formatAxiosRequestError(err))
   }

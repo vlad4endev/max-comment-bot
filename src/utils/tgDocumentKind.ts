@@ -95,16 +95,31 @@ export function imageUploadName(
   return { filename: 'photo.jpg', contentType: 'image/jpeg' }
 }
 
-/** Имя для загрузки видео в MAX: без расширения API отвечает «File extension is forbidden». */
+function videoContentTypeForExt(ext: string, mime: string): string {
+  if (mime.startsWith('video/')) return mime
+  if (ext === 'webm') return 'video/webm'
+  if (ext === 'mov') return 'video/quicktime'
+  if (ext === 'mkv') return 'video/x-matroska'
+  return 'video/mp4'
+}
+
+/** Имя для загрузки видео в MAX. Допустимы только MP4, MOV, MKV, WEBM — иначе «File extension is forbidden». */
 export function videoUploadName(
   fileName: string | undefined,
   mimeType: string | undefined,
 ): { filename: string; contentType: string } {
-  const mime = mimeType?.trim() || ''
-  const contentType = mime.toLowerCase().startsWith('video/') ? mime : 'video/mp4'
+  const mime = mimeType?.trim().toLowerCase() ?? ''
   const name = fileName?.trim() || ''
-  if (VIDEO_NAME_RE.test(name)) return { filename: name, contentType }
-  const ct = contentType.toLowerCase()
-  const ext = ct.includes('webm') ? 'webm' : ct.includes('quicktime') ? 'mov' : 'mp4'
-  return { filename: `video.${ext}`, contentType }
+  if (VIDEO_NAME_RE.test(name)) {
+    const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase()
+    return { filename: name, contentType: videoContentTypeForExt(ext, mime) }
+  }
+  const ext = mime.includes('webm')
+    ? 'webm'
+    : mime.includes('quicktime')
+      ? 'mov'
+      : mime.includes('matroska') || mime.includes('mkv')
+        ? 'mkv'
+        : 'mp4'
+  return { filename: `video.${ext}`, contentType: videoContentTypeForExt(ext, mime) }
 }

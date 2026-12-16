@@ -57,6 +57,17 @@ test('JPEG с именем UUID загружается как photo.jpg', () => 
   });
 });
 
+test('ролик без имени становится video.mp4, mkv сохраняет расширение', () => {
+  assert.deepEqual(videoUploadName(undefined, undefined), {
+    filename: 'video.mp4',
+    contentType: 'video/mp4',
+  });
+  assert.deepEqual(videoUploadName('clip.mkv', ''), {
+    filename: 'clip.mkv',
+    contentType: 'video/x-matroska',
+  });
+});
+
 test('видео без расширения получает имя с расширением', () => {
   assert.deepEqual(videoUploadName('07591dab-a8fa-46de-b5d4-e6efe8', 'video/webm'), {
     filename: 'video.webm',
