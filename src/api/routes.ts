@@ -1246,6 +1246,10 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       res.json({ supported: false, total: 0, items: [] })
       return
     }
+    if (disabledAdminStore.isDisabled(userId)) {
+      res.json({ supported: true, total: 0, items: [] })
+      return
+    }
     try {
       const adminChannelIds = await listChannelChatIdsWhereUserIsAdminCached(deps.bot, userId)
       const all = listPendingMaxBookings(adminChannelIds, resolveSinceIso(req.query.since))

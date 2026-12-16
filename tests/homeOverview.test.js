@@ -78,3 +78,15 @@ test('resolveSinceIso clamps the client-provided midnight', () => {
   assert.equal(resolveSinceIso('2030-01-01T00:00:00.000Z', now), now.toISOString());
   assert.equal(resolveSinceIso('garbage', now), '2026-03-09T12:00:00.000Z');
 });
+
+test('an admin of several channels sees only those channels, never others', () => {
+  const db = makeDb();
+  db.prepare("INSERT INTO posts VALUES ('p9', -300, 'Третий канал', NULL)").run();
+  db.prepare(
+    "INSERT INTO comments (comment_id, post_id, user_id, username, text, timestamp, data, source) VALUES ('c9', 'p9', 9, 'Третий', 'Беру', '2026-03-10T13:00:00.000Z', '{}', 'max')",
+  ).run();
+  const ids = (chats) => listPendingMaxBookings(chats, TODAY, db).map((b) => b.comment_id).sort();
+  assert.deepEqual(ids([-100, -200]), ['c1', 'c5']);
+  assert.deepEqual(ids([-300]), ['c9']);
+  assert.ok(!ids([-100, -200]).includes('c9'));
+});
