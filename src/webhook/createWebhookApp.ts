@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 
@@ -105,6 +106,8 @@ function applyMiniappHtmlHeaders(res: express.Response): void {
 }
 
 function applyMiniappAssetHeaders(res: express.Response, filePath: string): void {
+  // Content-Type выставляется по расширению; nosniff не даёт выполнить polyglot-файл из uploads.
+  res.setHeader('X-Content-Type-Options', 'nosniff')
   if (filePath.endsWith('.html')) {
     applyMiniappHtmlHeaders(res)
     return
@@ -272,8 +275,38 @@ export function createHttpApp(options: HttpAppOptions): express.Express {
 
   const miniappRoot = join(process.cwd(), 'miniapp')
   const miniappIndex = join(miniappRoot, 'index.html')
+  /**
+   * Штамп версии статики: подставляется в `?v=` ссылок app.js/styles.css при отдаче index.html,
+   * чтобы деплой сбрасывал кэш телефонов без ручной правки версии в HTML.
+   * MINIAPP_ASSET_VERSION можно зафиксировать (например, GIT_COMMIT) в .env.
+   */
+  const miniappAssetStamp =
+    (process.env.MINIAPP_ASSET_VERSION ?? '').trim() ||
+    (process.env.GIT_COMMIT ?? '').trim() ||
+    String(Date.now())
+  let miniappIndexHtmlCache: string | null | undefined
+  const loadMiniappIndexHtml = (): string | null => {
+    if (miniappIndexHtmlCache !== undefined) {
+      return miniappIndexHtmlCache
+    }
+    try {
+      miniappIndexHtmlCache = readFileSync(miniappIndex, 'utf8').replace(
+        /(\/miniapp\/[A-Za-z0-9._-]+\.(?:js|css|png))\?v=[A-Za-z0-9._-]+/g,
+        `$1?v=${miniappAssetStamp}`,
+      )
+    } catch (err: unknown) {
+      logger.error('/miniapp: failed to read index.html', err)
+      miniappIndexHtmlCache = null
+    }
+    return miniappIndexHtmlCache
+  }
   const sendMiniappIndex = (res: express.Response): void => {
     applyMiniappHtmlHeaders(res)
+    const html = loadMiniappIndexHtml()
+    if (html !== null) {
+      res.send(html)
+      return
+    }
     res.sendFile(miniappIndex, (err) => {
       if (err) {
         logSendFileFailure('/miniapp', err)

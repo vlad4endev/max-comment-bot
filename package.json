@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "ts-node src/index.ts",
     "build": "tsc",
+    "test": "node --test \"tests/*.test.js\"",
     "start": "node dist/index.js",
     "tg:user-login": "ts-node scripts/tg-user-login.ts",
     "diagnose:post-links": "ts-node scripts/diagnose-post-links.ts"

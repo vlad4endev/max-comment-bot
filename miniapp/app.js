@@ -1375,6 +1375,13 @@
           if (!feature || !sw) return;
           if (sw.dataset.featureWired === '1') return;
           sw.dataset.featureWired = '1';
+          if (!sw.hasAttribute('tabindex')) sw.setAttribute('tabindex', '0');
+          sw.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              sw.click();
+            }
+          });
           sw.addEventListener('click', function () {
             if (disabled || apiUid == null) {
               setHomeErr(
@@ -2664,6 +2671,7 @@
       var COMPOSER_INPUT_MAX_HEIGHT = 120;
 
       var knownIds = new Set();
+      var lastCommentsEtag = null;
       var postCommentCount = null;
       var channelPostUrl = null;
       var replyContext = null; // { comment_id, username, post_id }
@@ -2751,8 +2759,8 @@
           }
         } catch (err) {}
         try {
-          window.open(url, '_blank');
-          return true;
+          var opened = window.open(url, '_blank', 'noopener,noreferrer');
+          if (opened) return true;
         } catch (e2) {}
         window.location.href = url;
         return true;
@@ -3341,6 +3349,97 @@
         pendingPhotoFiles = [];
         if (photoInputEl) photoInputEl.value = '';
         renderComposerAttachments();
+      }
+
+      var UPLOAD_IMAGE_MAX_SIDE = 2048;
+      var UPLOAD_IMAGE_JPEG_QUALITY = 0.85;
+      var UPLOAD_IMAGE_SKIP_BYTES = 800 * 1024;
+
+      /**
+       * Мобильные фото 3–10 МБ не проходят серверный лимит 8 МБ и долго грузятся
+       * на слабой сети — ужимаем через canvas. GIF не трогаем (анимация),
+       * при любой ошибке уходит исходник.
+       */
+      function prepareImageFileForUpload(file) {
+        return new Promise(function (resolve) {
+          function done(f) {
+            if (!f) {
+              resolve(null);
+              return;
+            }
+            resolve({ file: f, previewUrl: URL.createObjectURL(f) });
+          }
+          try {
+            if (!file || !file.type || file.type.indexOf('image/') !== 0) {
+              resolve(null);
+              return;
+            }
+            if (file.type === 'image/gif' || file.size <= UPLOAD_IMAGE_SKIP_BYTES) {
+              done(file);
+              return;
+            }
+            if (typeof Image === 'undefined') {
+              done(file);
+              return;
+            }
+            var objectUrl = URL.createObjectURL(file);
+            var img = new Image();
+            img.onload = function () {
+              try {
+                var w = img.naturalWidth || img.width;
+                var h = img.naturalHeight || img.height;
+                URL.revokeObjectURL(objectUrl);
+                if (!w || !h) {
+                  done(file);
+                  return;
+                }
+                var scale = Math.min(1, UPLOAD_IMAGE_MAX_SIDE / Math.max(w, h));
+                if (scale >= 1 && file.size <= 2 * 1024 * 1024) {
+                  done(file);
+                  return;
+                }
+                var cw = Math.max(1, Math.round(w * scale));
+                var ch = Math.max(1, Math.round(h * scale));
+                var canvas = document.createElement('canvas');
+                canvas.width = cw;
+                canvas.height = ch;
+                var ctx = canvas.getContext('2d');
+                if (!ctx) {
+                  done(file);
+                  return;
+                }
+                ctx.drawImage(img, 0, 0, cw, ch);
+                canvas.toBlob(
+                  function (blob) {
+                    if (!blob || blob.size >= file.size) {
+                      done(file);
+                      return;
+                    }
+                    var base = String(file.name || 'photo').replace(/\.[A-Za-z0-9]+$/, '');
+                    var out = blob;
+                    try {
+                      if (typeof File === 'function') {
+                        out = new File([blob], base + '.jpg', { type: 'image/jpeg' });
+                      }
+                    } catch (eFile) {}
+                    done(out);
+                  },
+                  'image/jpeg',
+                  UPLOAD_IMAGE_JPEG_QUALITY,
+                );
+              } catch (eInner) {
+                done(file);
+              }
+            };
+            img.onerror = function () {
+              URL.revokeObjectURL(objectUrl);
+              done(file);
+            };
+            img.src = objectUrl;
+          } catch (eOuter) {
+            done(file);
+          }
+        });
       }
 
       resizeComposerInput();
@@ -4570,10 +4669,18 @@
         var ids = resolveLookupIds();
         if (!ids.postId) return Promise.resolve();
         var followBottom = !silent || isFeedNearBottom();
+        var commentsHeaders = miniappLookupHeaders();
+        // 304 экономит трафик фонового поллинга: список не менялся — тело не нужно.
+        if (lastCommentsEtag) {
+          commentsHeaders['If-None-Match'] = lastCommentsEtag;
+        }
         return apiFetch('/api/comments/' + encodeURIComponent(ids.postId) + postApiQuery(), {
-          headers: miniappLookupHeaders(),
+          headers: commentsHeaders,
         })
           .then(function (r) {
+            if (r.status === 304) {
+              return { notModified: true, list: null };
+            }
             return parseApiJsonResponse(r).then(function (list) {
               if (r.status === 404) {
                 var notFoundErr = new Error('post_not_found');
@@ -4585,11 +4692,17 @@
                   (list && list.error) || 'Не удалось загрузить комментарии',
                 );
               }
-              return list;
+              var nextEtag = r.headers.get('etag');
+              lastCommentsEtag = nextEtag || null;
+              return { notModified: false, list: list };
             });
           })
-          .then(function (list) {
-            var arr = Array.isArray(list) ? list : [];
+          .then(function (result) {
+            if (result.notModified) {
+              if (followBottom) scrollToBottom();
+              return true;
+            }
+            var arr = Array.isArray(result.list) ? result.list : [];
             if (initial) {
               renderInitial(arr);
             } else {
@@ -4848,15 +4961,15 @@
           photoInputEl.value = '';
           if (!files.length) return;
           var maxAdd = Math.max(0, 10 - pendingPhotoFiles.length);
-          files.slice(0, maxAdd).forEach(function (file) {
-            if (!file.type || file.type.indexOf('image/') !== 0) return;
-            pendingPhotoFiles.push({
-              file: file,
-              previewUrl: URL.createObjectURL(file),
-            });
-          });
-          renderComposerAttachments();
-          updateSendEnabled();
+          Promise.all(files.slice(0, maxAdd).map(prepareImageFileForUpload)).then(
+            function (items) {
+              items.forEach(function (item) {
+                if (item) pendingPhotoFiles.push(item);
+              });
+              renderComposerAttachments();
+              updateSendEnabled();
+            },
+          );
         });
       }
       if (composerAttachmentsEl && !composerAttachmentsEl.dataset.bound) {

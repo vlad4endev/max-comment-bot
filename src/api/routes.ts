@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 import type { Bot } from '@maxhub/max-bot-api'
 import type { ChatMember } from '@maxhub/max-bot-api/types'
@@ -8,6 +8,7 @@ import express from 'express'
 import multer from 'multer'
 
 import { config, getTelegramToken } from '../config'
+import { sniffImageExtension } from '../utils/imageSniffer'
 import { verifyWebAppInitData } from '../utils/webAppInitData'
 import { createRateLimiter } from '../middleware/rateLimit'
 import { getDb } from '../db/database'
@@ -740,6 +741,51 @@ const MINIAPP_UPLOADS_PUBLIC_PREFIX = '/miniapp/uploads'
 const MINIAPP_UPLOADS_DIR = path.join(process.cwd(), 'miniapp', 'uploads')
 const MAX_UPLOAD_FILES = 10
 const MAX_UPLOAD_SIZE_BYTES = 8 * 1024 * 1024
+
+function readFileHead(filePath: string, length: number): Buffer | null {
+  try {
+    const fd = fs.openSync(filePath, 'r')
+    try {
+      const buf = Buffer.alloc(length)
+      const read = fs.readSync(fd, buf, 0, length, 0)
+      return read > 0 ? buf.subarray(0, read) : null
+    } finally {
+      fs.closeSync(fd)
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Пост-проверка загруженного файла по магическим байтам. Не-изображения удаляются;
+ * при расхождении расширения с содержимым файл переименовывается под реальный тип.
+ * Возвращает финальное имя файла или null.
+ */
+function validateUploadedImage(file: Express.Multer.File): string | null {
+  const head = readFileHead(file.path, 16)
+  const sniffed = head ? sniffImageExtension(head) : null
+  if (sniffed === null) {
+    try {
+      fs.unlinkSync(file.path)
+    } catch (err: unknown) {
+      logger.warn('upload-photos: failed to remove non-image upload', { path: file.path, err })
+    }
+    return null
+  }
+  const name = path.basename(file.filename)
+  if (path.extname(name).toLowerCase() === sniffed) {
+    return name
+  }
+  const renamed = `${name.slice(0, name.length - path.extname(name).length)}${sniffed}`
+  try {
+    fs.renameSync(file.path, path.join(MINIAPP_UPLOADS_DIR, renamed))
+    return renamed
+  } catch (err: unknown) {
+    logger.warn('upload-photos: rename to sniffed extension failed', { path: file.path, err })
+    return name
+  }
+}
 
 const miniappPhotoUpload = multer({
   storage: multer.diskStorage({
@@ -2206,11 +2252,22 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     try {
       const comments = commentStore.getComments(resolvedPostId)
       const enriched = await enrichCommentsWithAvatars(deps.bot, post.chat_id, comments)
+      const wire = enriched.map(toWireComment)
+      // ETag по содержимому: фоновый поллинг каждые 15с получает 304 вместо полного списка.
+      const body = JSON.stringify(wire)
+      const etag = `"${createHash('sha1').update(body).digest('hex')}"`
+      res.setHeader('ETag', etag)
+      res.setHeader('Cache-Control', 'private, no-cache')
+      const ifNoneMatch = parseHeaderString(req.headers['if-none-match'])
+      if (ifNoneMatch !== null && ifNoneMatch === etag) {
+        res.status(304).end()
+        return
+      }
       logger.info('miniapp: comments loaded', {
         postId: resolvedPostId,
-        commentCount: enriched.length,
+        commentCount: wire.length,
       })
-      res.json(enriched.map(toWireComment))
+      res.type('application/json').send(body)
     } catch (err: unknown) {
       logger.error('GET /api/comments/:postId failed', { postId: resolvedPostId, err })
       res.status(500).json({ error: 'internal error' })
@@ -2239,12 +2296,20 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
         return
       }
       const files = Array.isArray(req.files) ? req.files : []
-      const urls = files
-        .map((f) => {
-          const name = path.basename(f.filename)
-          return `${MINIAPP_UPLOADS_PUBLIC_PREFIX}/${encodeURIComponent(name)}`
-        })
-        .slice(0, MAX_UPLOAD_FILES)
+      const urls: string[] = []
+      for (const f of files) {
+        const name = validateUploadedImage(f)
+        if (name !== null) {
+          urls.push(`${MINIAPP_UPLOADS_PUBLIC_PREFIX}/${encodeURIComponent(name)}`)
+        }
+        if (urls.length >= MAX_UPLOAD_FILES) {
+          break
+        }
+      }
+      if (files.length > 0 && urls.length === 0) {
+        res.status(400).json({ error: 'Файлы не похожи на изображения (JPEG, PNG, WebP или GIF)' })
+        return
+      }
       res.json({ photo_urls: urls })
     })
   })
@@ -2353,34 +2418,6 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       res.status(500).json({ error: 'post update failed' })
       return
     }
-    const updatedPost = postStore.getPost(post.post_id)
-    if (updatedPost) {
-      await postStore.updateButtonCaption(deps.bot, updatedPost)
-    }
-
-    try {
-      await syncMaxCommentToTelegramThread(deps.bot, saved, post)
-    } catch (err: unknown) {
-      logger.warn('POST /api/comment: sync TG thread failed', { commentId: saved.comment_id, err })
-    }
-
-    const channelTitle = channelRegistry.getChannel(chatId)?.title ?? '—'
-    try {
-      await notifyAdminsAboutNewComment(deps.bot, {
-        commentId: saved.comment_id,
-        channelChatId: chatId,
-        postText: post.text,
-        channelTitle,
-        username: saveUsername,
-        commentText: text,
-        commentPhotoUrls: photoUrls,
-        postId: post.post_id,
-        messageMid: post.message_mid,
-      })
-    } catch (err: unknown) {
-      logger.warn('POST /api/comment: notify admins failed', { err })
-    }
-
     res.json({
       comment_id: saved.comment_id,
       post_id: post.post_id,
@@ -2392,6 +2429,36 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       ...(Array.isArray(saved.photo_urls) && saved.photo_urls.length > 0
         ? { photo_urls: saved.photo_urls }
         : {}),
+    })
+
+    // Побочные эффекты — после ответа, чтобы сетевые вызовы MAX/TG не растягивали POST.
+    const updatedPost = postStore.getPost(post.post_id)
+    if (updatedPost) {
+      void postStore.updateButtonCaption(deps.bot, updatedPost).catch((err: unknown) => {
+        logger.warn('POST /api/comment: updateButtonCaption failed after response', {
+          postId: post.post_id,
+          err,
+        })
+      })
+    }
+
+    void syncMaxCommentToTelegramThread(deps.bot, saved, post).catch((err: unknown) => {
+      logger.warn('POST /api/comment: sync TG thread failed', { commentId: saved.comment_id, err })
+    })
+
+    const channelTitle = channelRegistry.getChannel(chatId)?.title ?? '—'
+    void notifyAdminsAboutNewComment(deps.bot, {
+      commentId: saved.comment_id,
+      channelChatId: chatId,
+      postText: post.text,
+      channelTitle,
+      username: saveUsername,
+      commentText: text,
+      commentPhotoUrls: photoUrls,
+      postId: post.post_id,
+      messageMid: post.message_mid,
+    }).catch((err: unknown) => {
+      logger.warn('POST /api/comment: notify admins failed', { err })
     })
   })
 
@@ -2488,11 +2555,13 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       return
     }
 
-    try {
-      await syncAdminReplyToTelegramThread(deps.bot, updated, post)
-    } catch (err: unknown) {
+    const [enriched] = await enrichCommentsWithAvatars(deps.bot, chatId, [updated])
+    res.json(toWireComment(enriched ?? updated))
+
+    // Синхронизация копий и уведомления — после ответа админу.
+    void syncAdminReplyToTelegramThread(deps.bot, updated, post).catch((err: unknown) => {
       logger.warn('POST /api/reply: sync TG thread failed', { commentId, err })
-    }
+    })
 
     try {
       await syncAdminCommentNotification(deps.bot, updated, post.post_id, chatId)
@@ -2510,7 +2579,7 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       logger.warn('POST /api/reply: sync TG admin notification failed', { commentId, err })
     }
 
-    await notifyUserAboutMiniappReply(deps.bot, {
+    void notifyUserAboutMiniappReply(deps.bot, {
       userId: Number(updated.user_id),
       commentId: updated.comment_id,
       postText: post.text,
@@ -2519,10 +2588,9 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       adminReplyPhotoUrls: replyPhotoUrls,
       postId: post.post_id,
       channelChatId: chatId,
+    }).catch((err: unknown) => {
+      logger.warn('POST /api/reply: notify user failed', { commentId, err })
     })
-
-    const [enriched] = await enrichCommentsWithAvatars(deps.bot, chatId, [updated])
-    res.json(toWireComment(enriched ?? updated))
   })
 
   router.patch('/comment', async (req, res) => {
