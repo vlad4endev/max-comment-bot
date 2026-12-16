@@ -55,6 +55,29 @@ import { telegramChannelRegistry } from '../services/telegramChannelRegistry'
 import { telegramChannelNotifyLinkStore } from '../services/telegramChannelNotifyLinkStore'
 import type { Post } from '../services/postStore'
 import { isPostCommentsClosedInMax, postStore, resolveChannelPostUrl } from '../services/postStore'
+
+const MAX_POST_GALLERY_PHOTOS = 10
+
+/** Every image of the channel post (album order), first one is always {@link Post.photo_url}. */
+export function collectPostPhotoUrls(post: Post): string[] {
+  const out: string[] = []
+  const push = (value: unknown): void => {
+    if (typeof value !== 'string' || out.length >= MAX_POST_GALLERY_PHOTOS) {
+      return
+    }
+    const url = value.trim()
+    if (/^https?:\/\//i.test(url) && !out.includes(url)) {
+      out.push(url)
+    }
+  }
+  push(post.photo_url)
+  for (const att of post.media_attachments ?? []) {
+    if (att.type === 'image') {
+      push((att as { payload?: { url?: unknown } }).payload?.url)
+    }
+  }
+  return out
+}
 import { commentsClosedInMaxMessage, commentsClosedUntilIso } from '../services/commentsBookingService'
 import { findPostByAlias, rememberPostIdAlias } from '../services/postIdAliasStore'
 import { resolveMiniappPostOpen } from '../services/miniappPostRecovery'
@@ -2156,6 +2179,7 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       post_id: post.post_id,
       text: post.text,
       photo_url: post.photo_url ?? null,
+      photo_urls: collectPostPhotoUrls(post),
       channel_post_url,
       chat_id: post.chat_id,
       message_mid: post.message_mid,

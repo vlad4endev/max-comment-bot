@@ -1670,18 +1670,43 @@
       height: 15px;
       stroke-width: 2.4;
     }
-    #view-comments .post-thumb {
+    #view-comments .post-thumb-wrap {
       order: 1;
+      position: relative;
+      flex-shrink: 0;
+      display: flex;
+    }
+    #view-comments .post-thumb {
       width: 56px;
       height: 56px;
       border-radius: 13px;
       object-fit: cover;
-      flex-shrink: 0;
       background: var(--cm-surface-2);
       display: none;
     }
     #view-comments .post-thumb.show {
       display: block;
+    }
+    #view-comments .post-thumb-badge {
+      position: absolute;
+      right: 4px;
+      bottom: 4px;
+      min-width: 20px;
+      height: 18px;
+      padding: 0 6px;
+      border-radius: 9px;
+      background: rgba(10, 12, 20, 0.66);
+      -webkit-backdrop-filter: blur(6px);
+      backdrop-filter: blur(6px);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 18px;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+    #view-comments .post-thumb-badge[hidden] {
+      display: none;
     }
 
     /* Post detail sheet */
@@ -1744,14 +1769,118 @@
       white-space: pre-wrap;
       word-break: break-word;
     }
-    #postDetailOverlay .post-detail-img {
-      width: 100%;
-      border-radius: 16px;
-      margin-top: 14px;
+    #postDetailOverlay .post-gallery {
+      position: relative;
+      margin: 0 0 16px;
+      border-radius: 20px;
+      overflow: hidden;
+      background: var(--cm-surface-2);
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    #postDetailOverlay .post-gallery[hidden] {
       display: none;
     }
-    #postDetailOverlay .post-detail-img.show {
-      display: block;
+    #postDetailOverlay .post-gallery-track {
+      display: flex;
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      max-height: 52vh;
+      overflow-x: auto;
+      overflow-y: hidden;
+      scroll-snap-type: x mandatory;
+      overscroll-behavior-x: contain;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+      outline: none;
+    }
+    #postDetailOverlay .post-gallery-track::-webkit-scrollbar {
+      display: none;
+    }
+    #postDetailOverlay .post-gallery-slide {
+      flex: 0 0 100%;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      scroll-snap-align: center;
+      scroll-snap-stop: always;
+      cursor: zoom-in;
+      -webkit-user-drag: none;
+    }
+    #postDetailOverlay .post-gallery.single .post-gallery-track {
+      aspect-ratio: auto;
+      max-height: none;
+    }
+    #postDetailOverlay .post-gallery.single .post-gallery-slide {
+      height: auto;
+      max-height: 52vh;
+    }
+    #postDetailOverlay .post-gallery-counter {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      padding: 3px 10px;
+      border-radius: 12px;
+      background: rgba(10, 12, 20, 0.62);
+      -webkit-backdrop-filter: blur(8px);
+      backdrop-filter: blur(8px);
+      color: #fff;
+      font-size: 12.5px;
+      font-weight: 650;
+      font-variant-numeric: tabular-nums;
+      pointer-events: none;
+    }
+    #postDetailOverlay .post-gallery.single .post-gallery-counter,
+    #postDetailOverlay .post-gallery.single .post-gallery-dots,
+    #postDetailOverlay .post-gallery.single .post-gallery-nav {
+      display: none;
+    }
+    #postDetailOverlay .post-gallery-dots {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 10px;
+      display: flex;
+      justify-content: center;
+      gap: 6px;
+      pointer-events: none;
+    }
+    #postDetailOverlay .post-gallery-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 3px;
+      background: rgba(255, 255, 255, 0.55);
+      box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.18);
+      transition: width 0.22s ease, background-color 0.22s ease;
+    }
+    #postDetailOverlay .post-gallery-dot.active {
+      width: 18px;
+      background: #fff;
+    }
+    #postDetailOverlay .post-gallery-nav {
+      position: absolute;
+      top: 50%;
+      width: 34px;
+      height: 34px;
+      margin-top: -17px;
+      padding: 0;
+      border: none;
+      border-radius: 50%;
+      background: rgba(10, 12, 20, 0.55);
+      -webkit-backdrop-filter: blur(8px);
+      backdrop-filter: blur(8px);
+      color: #fff;
+      cursor: pointer;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+    #postDetailOverlay .post-gallery-nav .ic { width: 20px; height: 20px; }
+    #postDetailOverlay .post-gallery-prev { left: 8px; }
+    #postDetailOverlay .post-gallery-next { right: 8px; }
+    #postDetailOverlay .post-gallery-nav.disabled { opacity: 0; pointer-events: none; }
+    @media (hover: hover) and (pointer: fine) {
+      #postDetailOverlay .post-gallery:not(.single) .post-gallery-nav { display: flex; }
     }
     #postDetailOverlay .post-detail-open-channel {
       margin: 0 20px 18px;

@@ -327,7 +327,10 @@
               <div class="post-preview-text" id="postPreviewText">Загрузка…</div>
               <div class="post-preview-action"><span id="postPreviewAction">Открыть в канале</span><span class="post-preview-chev" data-icon="chevronRight" aria-hidden="true"></span></div>
             </div>
-            <img class="post-thumb" id="postThumb" alt="" />
+            <span class="post-thumb-wrap">
+              <img class="post-thumb" id="postThumb" alt="" />
+              <span class="post-thumb-badge" id="postThumbBadge" hidden></span>
+            </span>
           </button>
         </div>
         <div id="postDetailOverlay" class="hidden" aria-hidden="true">
@@ -337,8 +340,14 @@
               <button type="button" class="post-detail-close" id="postDetailClose" aria-label="Закрыть" data-icon="x"></button>
             </div>
             <div class="post-detail-scroll">
+              <div class="post-gallery" id="postGallery" hidden>
+                <div class="post-gallery-track" id="postGalleryTrack" tabindex="0" aria-label="Фото поста"></div>
+                <span class="post-gallery-counter" id="postGalleryCounter" aria-live="polite"></span>
+                <button type="button" class="post-gallery-nav post-gallery-prev" id="postGalleryPrev" aria-label="Предыдущее фото" data-icon="chevronLeft"></button>
+                <button type="button" class="post-gallery-nav post-gallery-next" id="postGalleryNext" aria-label="Следующее фото" data-icon="chevronRight"></button>
+                <div class="post-gallery-dots" id="postGalleryDots" aria-hidden="true"></div>
+              </div>
               <div class="post-detail-text" id="postDetailText"></div>
-              <img class="post-detail-img" id="postDetailImg" alt="" />
             </div>
             <button type="button" class="post-detail-open-channel hidden" id="postDetailOpenChannel">Открыть в канале</button>
           </div>
