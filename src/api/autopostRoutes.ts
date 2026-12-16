@@ -52,7 +52,12 @@ import {
   updatePostTemplate,
 } from '../services/postTemplateStore'
 import { POSTS_DB_PATH } from '../db/postsDatabase'
-import { triggerAutopostTick, getAutopostSchedulerStatus } from '../services/autopostScheduler'
+import {
+  claimAutopostPublish,
+  releaseAutopostPublish,
+  triggerAutopostTick,
+  getAutopostSchedulerStatus,
+} from '../services/autopostScheduler'
 import { resolveMaxToken, sendAutopostToMax } from '../services/autopostMaxSender'
 import { sendAutopostToTelegram } from '../services/autopostTelegramSender'
 
@@ -511,28 +516,36 @@ async function publishAutopostNow(postId: string): Promise<{ ok: true; post: Aut
   if (!post) {
     throw new Error('not found')
   }
-  if (post.platform === 'max') {
-    const maxToken = resolveMaxToken()
-    if (!maxToken) {
-      throw new Error('MAX bot token not configured')
-    }
-    await sendAutopostToMax(maxToken, post)
-  } else {
-    const tgToken = getTelegramToken() || integrationsStore.getTelegramIntegration()?.token?.trim()
-    if (!tgToken) {
-      throw new Error('Telegram bot token not configured')
-    }
-    await sendAutopostToTelegram(tgToken, post)
+  // Планировщик мог уже отправлять этот пост в этот момент: без claim получался дубль.
+  if (!claimAutopostPublish(postId)) {
+    throw new Error('post is already being published, try again in a moment')
   }
-  if (post.schedule_type === 'once') {
-    markAutopostSent(post.id, { status: 'sent' })
-  } else {
-    const nextAt = nextSlotForPost(post, new Date())
-    if (nextAt) {
-      markAutopostSent(post.id, { nextScheduledAt: nextAt, status: 'active' })
+  try {
+    if (post.platform === 'max') {
+      const maxToken = resolveMaxToken()
+      if (!maxToken) {
+        throw new Error('MAX bot token not configured')
+      }
+      await sendAutopostToMax(maxToken, post)
     } else {
-      markAutopostSent(post.id, { status: 'sent' })
+      const tgToken = getTelegramToken() || integrationsStore.getTelegramIntegration()?.token?.trim()
+      if (!tgToken) {
+        throw new Error('Telegram bot token not configured')
+      }
+      await sendAutopostToTelegram(tgToken, post)
     }
+    if (post.schedule_type === 'once') {
+      markAutopostSent(post.id, { status: 'sent' })
+    } else {
+      const nextAt = nextSlotForPost(post, new Date())
+      if (nextAt) {
+        markAutopostSent(post.id, { nextScheduledAt: nextAt, status: 'active' })
+      } else {
+        markAutopostSent(post.id, { status: 'sent' })
+      }
+    }
+  } finally {
+    releaseAutopostPublish(postId)
   }
   const updated = getAutopostById(postId)
   if (!updated) {

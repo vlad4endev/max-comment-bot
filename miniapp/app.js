@@ -4726,8 +4726,6 @@
                 });
             }
 
-            clearComposerPhotos();
-            clearComposerInput();
             var tempId = 'temp-' + Date.now();
             var optimistic = {
               comment_id: tempId,
@@ -4782,6 +4780,10 @@
                 });
               })
               .then(function (res) {
+                // Композер очищаем только после успешной публикации: раньше
+                // фото и текст стирались до запроса и терялись при ошибке.
+                clearComposerPhotos();
+                clearComposerInput();
                 knownIds.delete(tempId);
                 knownIds.add(res.comment_id);
                 if (optimistic.posted_as_channel) {

@@ -83,6 +83,21 @@ function handleSendFailure(post: AutopostRecord, message: string): void {
   markAutopostFailed(post.id, message)
 }
 
+/** In-flight публикации: планировщик и publish-now не должны отправить один пост дважды. */
+const inFlightPublishes = new Set<string>()
+
+export function claimAutopostPublish(postId: string): boolean {
+  if (inFlightPublishes.has(postId)) {
+    return false
+  }
+  inFlightPublishes.add(postId)
+  return true
+}
+
+export function releaseAutopostPublish(postId: string): void {
+  inFlightPublishes.delete(postId)
+}
+
 async function processDuePost(post: AutopostRecord): Promise<void> {
   const gate = evaluateAutopostGate(post)
   if (!gate.ok) {
@@ -103,6 +118,15 @@ async function processDuePost(post: AutopostRecord): Promise<void> {
       return
     }
     handleSendFailure(post, gate.reason || 'Условие публикации не выполнено')
+    return
+  }
+
+  // Планировщик и ручной publish-now могут поймать один и тот же пост одновременно —
+  // без claim оба отправляли его в канал (дубль).
+  if (!claimAutopostPublish(post.id)) {
+    logger.warn('autopostScheduler: post is already being published, skipping tick', {
+      id: post.id,
+    })
     return
   }
 
@@ -132,6 +156,8 @@ async function processDuePost(post: AutopostRecord): Promise<void> {
     const message = err instanceof Error ? err.message : String(err)
     handleSendFailure(post, message)
     logger.error('autopostScheduler: send failed', { id: post.id, platform: post.platform, error: message })
+  } finally {
+    releaseAutopostPublish(post.id)
   }
 }
 

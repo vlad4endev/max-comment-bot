@@ -259,6 +259,30 @@ export function saveAntispamEngineToStore(patch: Partial<AntispamEngineConfig>):
   if (patch.blacklist_user_ids) {
     next.blacklist_user_ids = patch.blacklist_user_ids.filter((id) => id > 0)
   }
+  // Порог без валидации — массовое удаление: ban_threshold=0 блокировал почти
+  // любой комментарий. Диапазоны + связность (captcha ≤ spam ≤ ban).
+  const clampScore = (value: unknown, fallback: number): number => {
+    const n =
+      typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : fallback
+    return Math.min(Math.max(n, 1), 10_000)
+  }
+  next.spam_threshold = clampScore(next.spam_threshold, cache!.engine.spam_threshold)
+  next.ban_threshold = clampScore(next.ban_threshold, cache!.engine.ban_threshold)
+  next.captcha_required_score = clampScore(
+    next.captcha_required_score,
+    cache!.engine.captcha_required_score,
+  )
+  if (next.ban_threshold < next.spam_threshold) {
+    next.ban_threshold = next.spam_threshold
+  }
+  if (next.captcha_required_score > next.ban_threshold) {
+    next.captcha_required_score = next.ban_threshold
+  }
+  const emojiLimit =
+    typeof next.emoji_overuse_limit === 'number' && Number.isFinite(next.emoji_overuse_limit)
+      ? Math.round(next.emoji_overuse_limit)
+      : cache!.engine.emoji_overuse_limit
+  next.emoji_overuse_limit = Math.min(Math.max(emojiLimit, 3), 1_000)
   const now = new Date().toISOString()
   getAntispamDb()
     .prepare(
