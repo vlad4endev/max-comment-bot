@@ -382,10 +382,20 @@
           <div class="composer">
             <button type="button" class="composer-photo-btn" id="photoBtn" aria-label="Прикрепить фото" data-icon="image"></button>
             <input type="file" id="photoInput" class="composer-photo-input" accept="image/*" multiple />
-            <textarea id="input" class="composer-input" rows="1" placeholder="Написать комментарий…" autocomplete="off"></textarea>
+            <div class="composer-field">
+              <button type="button" class="emoji-btn" id="emojiBtn" aria-label="Эмодзи" aria-expanded="false" aria-controls="emojiPanel"></button>
+              <textarea id="input" class="composer-input" rows="1" placeholder="Написать комментарий…" autocomplete="off"></textarea>
+            </div>
             <button type="button" class="send-btn" id="sendBtn" aria-label="Отправить" data-icon="send" disabled></button>
           </div>
           <div id="composerAttachments" class="composer-attachments"></div>
+          <div id="emojiPanel" class="emoji-panel" hidden>
+            <div class="emoji-bar">
+              <div class="emoji-tabs" role="tablist"></div>
+              <button type="button" class="emoji-del" id="emojiDelete" aria-label="Стереть" data-icon="backspace"></button>
+            </div>
+            <div class="emoji-scroll"></div>
+          </div>
         </div>
       </div>
     </div>

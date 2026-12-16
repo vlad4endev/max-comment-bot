@@ -30,6 +30,16 @@
       search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
       link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
       plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+      smile: '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/>',
+      keyboard: '<path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="3"/>',
+      backspace: '<path d="M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><path d="m12 9 6 6"/><path d="m18 9-6 6"/>',
+      hand: '<path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>',
+      paw: '<circle cx="11" cy="4" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="20" cy="16" r="2"/><path d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z"/>',
+      utensils: '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/>',
+      trophy: '<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>',
+      car: '<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/>',
+      lightbulb: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>',
+      heart: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
       users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'
     }
 
@@ -2751,6 +2761,7 @@
           }
         }
         if (commentsClosed) {
+          if (typeof window.__miniappCloseEmojiPanel === 'function') window.__miniappCloseEmojiPanel();
           hideReplyBanner();
           clearComposerPhotos();
           clearComposerInput();
@@ -5165,6 +5176,219 @@
           }
         });
       }
+
+      /* ——— Emoji picker (как в Telegram): панель вместо клавиатуры, недавние, поиск по разделам ——— */
+      var EMOJI_CATEGORIES = [
+        { id: 'smileys', title: 'Смайлы', icon: 'smile', list: '😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😗 😙 😚 😋 😛 😝 😜 🤪 🤨 🧐 🤓 😎 🤩 🥳 😏 😒 😞 😔 😟 😕 🙁 ☹️ 😣 😖 😫 😩 🥺 😢 😭 😤 😠 😡 🤬 🤯 😳 🥵 🥶 😱 😨 😰 😥 😓 🤗 🤔 🤭 🤫 🤥 😶 😐 😑 😬 🙄 😯 😦 😧 😮 😲 😴 🤤 😪 😵 🤐 🥴 🤢 🤮 🤧 😷 🤒 🤕 🤑 🤠 😈 👿 👹 👺 🤡 💩 👻 💀 ☠️ 👽 👾 🤖 🎃 😺 😸 😹 😻 😼 😽 🙀 😿 😾' },
+        { id: 'people', title: 'Люди и жесты', icon: 'hand', list: '👋 🤚 🖐 ✋ 🖖 👌 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 ✍️ 💅 🤳 💪 👀 👁 👅 👄 🧠 👶 🧒 👦 👧 🧑 👨 👩 🧓 👴 👵 🙍 🙎 🙅 🙆 💁 🙋 🙇 🤦 🤷 💆 💇 🚶 🏃 💃 🕺 👯 🧘' },
+        { id: 'nature', title: 'Животные и природа', icon: 'paw', list: '🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🙈 🙉 🙊 🐔 🐧 🐦 🐤 🦆 🦅 🦉 🦇 🐺 🐗 🐴 🦄 🐝 🐛 🦋 🐌 🐞 🐜 🐢 🐍 🦎 🐙 🦑 🦀 🐠 🐟 🐬 🐳 🐋 🦈 🐊 🐅 🐆 🦓 🐘 🦒 🐪 🐕 🐈 🐓 🦃 🕊 🐇 🐿 🌵 🎄 🌲 🌳 🌴 🌱 🌿 ☘️ 🍀 🍁 🍂 🍃 🌺 🌻 🌹 🥀 🌷 🌼 🌸 💐 🌞 🌝 🌙 ⭐ 🌟 ✨ ⚡ 🔥 🌈 ☀️ ⛅ ☁️ ❄️ ☃️ 💧 🌊' },
+        { id: 'food', title: 'Еда и напитки', icon: 'utensils', list: '🍏 🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🍈 🍒 🍑 🥭 🍍 🥥 🥝 🍅 🥑 🍆 🥔 🥕 🌽 🌶 🥒 🥦 🍄 🥜 🌰 🍞 🥐 🥖 🥨 🧀 🍖 🍗 🥩 🥓 🍔 🍟 🍕 🌭 🥪 🌮 🌯 🥗 🍝 🍜 🍲 🍛 🍣 🍱 🥟 🍤 🍙 🍚 🍘 🍥 🍦 🍧 🍨 🍩 🍪 🎂 🍰 🧁 🥧 🍫 🍬 🍭 🍮 🍯 🍼 🥛 ☕ 🍵 🍶 🍾 🍷 🍸 🍹 🍺 🍻 🥂 🥃 🥤 🍽 🍴 🥄' },
+        { id: 'activity', title: 'Активности', icon: 'trophy', list: '⚽ 🏀 🏈 ⚾ 🎾 🏐 🏉 🎱 🏓 🏸 🥅 🏒 🏏 ⛳ 🏹 🎣 🥊 🥋 ⛸ 🎿 🏂 🏋️ 🤸 🏆 🥇 🥈 🥉 🏅 🎖 🎗 🎫 🎟 🎪 🎭 🎨 🎬 🎤 🎧 🎼 🎹 🥁 🎷 🎺 🎸 🎻 🎲 🎯 🎳 🎮 🎰 🧩' },
+        { id: 'travel', title: 'Путешествия', icon: 'car', list: '🚗 🚕 🚙 🚌 🚎 🏎 🚓 🚑 🚒 🚐 🚚 🚛 🚜 🛵 🏍 🚲 🛴 🚨 🚔 🚍 🚘 🚖 🚡 🚠 🚟 🚃 🚋 🚞 🚝 🚄 🚅 🚈 🚂 ✈️ 🛫 🛬 🚀 🛸 🚁 ⛵ 🚤 🛥 🚢 ⚓ 🚧 ⛽ 🚏 🚦 🏠 🏡 🏢 🏬 🏥 🏦 🏨 🏪 🏫 🏰 🗼 🗽 ⛪ 🕌 ⛲ ⛺ 🌁 🌃 🌄 🌅 🌆 🌇 🌉 🎠 🎡 🎢 🗺 🏖 🏝 🏔 🗻' },
+        { id: 'objects', title: 'Предметы', icon: 'lightbulb', list: '⌚ 📱 💻 ⌨️ 🖥 🖨 🖱 💽 💾 📷 📸 📹 🎥 📞 ☎️ 📺 📻 ⏰ ⌛ 🔋 🔌 💡 🔦 🕯 💸 💵 💴 💶 💷 💰 💳 💎 ⚖️ 🔧 🔨 ⚒ 🛠 ⛏ 🔩 ⚙️ 🔫 💣 🔪 🛡 🔮 💈 🔭 🔬 💊 💉 🧬 🌡 🧹 🧺 🧻 🚽 🚿 🛁 🔑 🗝 🚪 🛋 🛏 🎁 🎈 🎉 🎊 🎀 ✉️ 📩 📦 📫 📝 📁 📅 📌 📍 📎 ✂️ 🔒 🔓 🔔 🔕 📣 📢' },
+        { id: 'symbols', title: 'Символы', icon: 'heart', list: '❤️ 🧡 💛 💚 💙 💜 🖤 💔 ❣️ 💕 💞 💓 💗 💖 💘 💝 💟 ☮️ ✝️ ☪️ ☯️ ♈ ♉ ♊ ♋ ♌ ♍ ♎ ♏ ♐ ♑ ♒ ♓ 🆘 ❌ ⭕ 🛑 ⛔ 📛 🚫 💯 💢 ♨️ ❗ ❕ ❓ ❔ ‼️ ⁉️ ⚠️ ✅ ✔️ ☑️ ❎ ➕ ➖ ➗ ✖️ ➰ 〰️ ➡️ ⬅️ ⬆️ ⬇️ ↗️ ↘️ ↙️ ↖️ 🔄 🔁 🔙 🔚 🔛 🔜 🔝 ♻️ 🔱 ©️ ®️ ™️ 🆗 🆕 🆒 🆓 🔴 🔵 ⚫ ⚪ 🔶 🔷 🔺 🔻 ▶️ ⏸ ⏹ 🎵 🎶 ➿ 🏁 🚩 🏳️ 🏴' },
+      ];
+      var EMOJI_RECENT_KEY = 'commentbot_recent_emoji';
+      var EMOJI_RECENT_MAX = 24;
+
+      function readRecentEmoji() {
+        try {
+          var raw = JSON.parse(localStorage.getItem(EMOJI_RECENT_KEY) || '[]');
+          return Array.isArray(raw)
+            ? raw.filter(function (x) { return typeof x === 'string' && x; }).slice(0, EMOJI_RECENT_MAX)
+            : [];
+        } catch (e) {
+          return [];
+        }
+      }
+
+      function pushRecentEmoji(ch) {
+        var list = readRecentEmoji().filter(function (x) { return x !== ch; });
+        list.unshift(ch);
+        try {
+          localStorage.setItem(EMOJI_RECENT_KEY, JSON.stringify(list.slice(0, EMOJI_RECENT_MAX)));
+        } catch (e) {}
+      }
+
+      function initEmojiPicker() {
+        var btn = document.getElementById('emojiBtn');
+        var panel = document.getElementById('emojiPanel');
+        if (!btn || !panel || !inputEl || btn.dataset.bound === '1') return;
+        btn.dataset.bound = '1';
+        var tabsEl = panel.querySelector('.emoji-tabs');
+        var scrollEl = panel.querySelector('.emoji-scroll');
+        var delBtn = document.getElementById('emojiDelete');
+        var built = false;
+        var isOpen = false;
+        var tabButtons = {};
+
+        function sectionHtml(id, title, items) {
+          return (
+            '<section class="emoji-section" data-cat="' + id + '">' +
+            '<div class="emoji-cat-title">' + esc(title) + '</div>' +
+            '<div class="emoji-grid">' +
+            items.map(function (ch) {
+              return '<button type="button" class="emoji-item" data-emoji="' + ch + '" aria-label="' + ch + '">' + ch + '</button>';
+            }).join('') +
+            '</div></section>'
+          );
+        }
+
+        function renderRecent() {
+          var recent = readRecentEmoji();
+          var host = scrollEl.querySelector('[data-cat="recent"]');
+          if (host && host.parentNode) host.parentNode.removeChild(host);
+          if (!recent.length) {
+            if (tabButtons.recent) tabButtons.recent.hidden = true;
+            return;
+          }
+          if (tabButtons.recent) tabButtons.recent.hidden = false;
+          scrollEl.insertAdjacentHTML('afterbegin', sectionHtml('recent', 'Недавние', recent));
+        }
+
+        function setActiveTab(id) {
+          Object.keys(tabButtons).forEach(function (k) {
+            tabButtons[k].classList.toggle('active', k === id);
+          });
+        }
+
+        function build() {
+          if (built) return;
+          built = true;
+          var cats = [{ id: 'recent', title: 'Недавние', icon: 'clock' }].concat(EMOJI_CATEGORIES);
+          tabsEl.innerHTML = cats.map(function (c) {
+            return '<button type="button" class="emoji-tab" data-tab="' + c.id + '" aria-label="' + esc(c.title) + '">' + miniIcon(c.icon) + '</button>';
+          }).join('');
+          cats.forEach(function (c) { tabButtons[c.id] = tabsEl.querySelector('[data-tab="' + c.id + '"]'); });
+          scrollEl.innerHTML = EMOJI_CATEGORIES.map(function (c) {
+            return sectionHtml(c.id, c.title, c.list.split(/\s+/).filter(Boolean));
+          }).join('');
+          renderRecent();
+        }
+
+        function currentSectionId() {
+          var secs = scrollEl.querySelectorAll('.emoji-section');
+          var top = scrollEl.scrollTop + 12;
+          var active = secs.length ? secs[0].getAttribute('data-cat') : '';
+          for (var i = 0; i < secs.length; i++) {
+            if (secs[i].offsetTop <= top) active = secs[i].getAttribute('data-cat');
+          }
+          return active;
+        }
+
+        function fireInput() {
+          inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+
+        function insertEmoji(ch) {
+          var start = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : inputEl.value.length;
+          var end = typeof inputEl.selectionEnd === 'number' ? inputEl.selectionEnd : start;
+          inputEl.setRangeText(ch, start, end, 'end');
+          fireInput();
+          pushRecentEmoji(ch);
+        }
+
+        function deleteBeforeCaret() {
+          var start = inputEl.selectionStart;
+          var end = inputEl.selectionEnd;
+          if (typeof start !== 'number') return;
+          if (start !== end) {
+            inputEl.setRangeText('', start, end, 'end');
+          } else if (start > 0) {
+            var before = inputEl.value.slice(0, start);
+            var parts;
+            if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+              parts = Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(before)).map(function (x) { return x.segment; });
+            } else {
+              parts = Array.from(before);
+            }
+            var cut = parts.length ? parts[parts.length - 1].length : 1;
+            inputEl.setRangeText('', start - cut, start, 'end');
+          }
+          fireInput();
+        }
+
+        function setOpen(next) {
+          next = !!next && !commentsClosed;
+          if (next === isOpen) return;
+          var follow = isFeedNearBottom();
+          isOpen = next;
+          if (next) {
+            build();
+            renderRecent();
+            panel.hidden = false;
+            btn.setAttribute('aria-expanded', 'true');
+            btn.setAttribute('aria-label', 'Клавиатура');
+            btn.innerHTML = miniIcon('keyboard');
+            var sel = inputEl.selectionStart;
+            inputEl.blur();
+            try { inputEl.setSelectionRange(sel, sel); } catch (e) {}
+            scrollEl.scrollTop = 0;
+            setActiveTab(currentSectionId());
+          } else {
+            panel.hidden = true;
+            btn.setAttribute('aria-expanded', 'false');
+            btn.setAttribute('aria-label', 'Эмодзи');
+            btn.innerHTML = miniIcon('smile');
+          }
+          if (follow) window.setTimeout(scrollToBottom, 30);
+        }
+
+        btn.innerHTML = miniIcon('smile');
+        btn.addEventListener('click', function () {
+          if (isOpen) {
+            setOpen(false);
+            inputEl.focus();
+          } else {
+            setOpen(true);
+          }
+        });
+        inputEl.addEventListener('focus', function () {
+          if (isOpen) setOpen(false);
+        });
+        window.__miniappCloseEmojiPanel = function () { setOpen(false); };
+
+        tabsEl.addEventListener('click', function (e) {
+          var t = e.target.closest ? e.target.closest('[data-tab]') : null;
+          if (!t) return;
+          var sec = scrollEl.querySelector('[data-cat="' + t.getAttribute('data-tab') + '"]');
+          if (sec) scrollEl.scrollTo ? scrollEl.scrollTo({ top: sec.offsetTop - 4, behavior: 'smooth' }) : (scrollEl.scrollTop = sec.offsetTop - 4);
+        });
+        var spyTimer = null;
+        scrollEl.addEventListener('scroll', function () {
+          if (spyTimer) return;
+          spyTimer = window.setTimeout(function () {
+            spyTimer = null;
+            setActiveTab(currentSectionId());
+          }, 60);
+        }, { passive: true });
+        scrollEl.addEventListener('click', function (e) {
+          var it = e.target.closest ? e.target.closest('[data-emoji]') : null;
+          if (!it) return;
+          insertEmoji(it.getAttribute('data-emoji'));
+        });
+
+        var delTimer = null;
+        var delRepeat = null;
+        function stopDelete() {
+          if (delTimer) window.clearTimeout(delTimer);
+          if (delRepeat) window.clearInterval(delRepeat);
+          delTimer = delRepeat = null;
+        }
+        delBtn.addEventListener('pointerdown', function (e) {
+          e.preventDefault();
+          deleteBeforeCaret();
+          stopDelete();
+          delTimer = window.setTimeout(function () {
+            delRepeat = window.setInterval(deleteBeforeCaret, 55);
+          }, 380);
+        });
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) {
+          delBtn.addEventListener(ev, stopDelete);
+        });
+
+      }
+
       inputEl.addEventListener('input', function () {
         resizeComposerInput();
         updateSendEnabled();
@@ -5175,6 +5399,7 @@
           if (inputEl.value.trim() || pendingPhotoFiles.length > 0) submitComment();
         }
       });
+      initEmojiPicker();
 
       updateSendEnabled();
 
