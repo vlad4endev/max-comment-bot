@@ -11,6 +11,7 @@ import { getDb } from '../db/database'
 import { sendAdminAlert } from '../utils/alertService'
 import { logger } from '../utils/logger'
 import { upsertCommentInboundJob, parseInboundCommentMessage } from './tgChainForwardQueue'
+import { clearSendFailure, commentSendRetryKey } from './commentSyncBackoff'
 
 export type DeadLetterDirection = 'tg_to_max' | 'max_to_tg'
 export type DeadLetterKind = 'dead' | 'skipped'
@@ -179,6 +180,10 @@ export function retryDeadLetter(id: number): boolean {
     )
     .run(row.comment_id, -UNDELIVERABLE_TG_COMMENT_ID_BASE)
   if (Number(result.changes) > 0) {
+    // Без сброса бэкоффа повтор «не работает»: комментарий исключён из батча
+    // до истечения next_attempt_at (до часа).
+    clearSendFailure(commentSendRetryKey('comment', row.comment_id))
+    clearSendFailure(commentSendRetryKey('reply', row.comment_id))
     return resolveDeadLetter(id)
   }
   return false

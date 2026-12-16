@@ -39,16 +39,24 @@ export function staleUndeliverableCutoffIso(): string {
   return new Date(Date.now() - STALE_UNDELIVERABLE_DAYS * 24 * 60 * 60 * 1000).toISOString()
 }
 
+/** У поста нет ни одной строки маппинга этой связки с рабочим тредом — тогда MAX→TG недоставляем. */
+const NO_USABLE_THREAD_SQL = `NOT EXISTS (
+  SELECT 1 FROM post_comment_mapping m2
+  WHERE m2.max_mid = p.message_mid
+    AND m2.chain_id = ?
+    AND m2.tg_thread_msg_id IS NOT NULL
+    AND m2.tg_thread_msg_id > 0
+)`
+
 export function countStaleUndeliverableComments(chainId: string, staleCutoff?: string): number {
   const cutoff = staleCutoff ?? staleUndeliverableCutoffIso()
   const row = getDb()
     .prepare(
       `SELECT COUNT(*) AS n FROM comments c
        JOIN posts p ON p.post_id = c.post_id
-       LEFT JOIN post_comment_mapping m ON m.max_mid = p.message_mid AND m.chain_id = ?
        WHERE (c.tg_comment_id IS NULL OR c.tg_comment_id = 0)
          AND (c.source IS NULL OR c.source = 'max')
-         AND (m.tg_thread_msg_id IS NULL OR m.tg_thread_msg_id = 0)
+         AND ${NO_USABLE_THREAD_SQL}
          AND p.timestamp < ?`,
     )
     .get(chainId, cutoff) as { n: number }
@@ -61,10 +69,9 @@ export function countFreshBlockedComments(chainId: string, staleCutoff?: string)
     .prepare(
       `SELECT COUNT(*) AS n FROM comments c
        JOIN posts p ON p.post_id = c.post_id
-       LEFT JOIN post_comment_mapping m ON m.max_mid = p.message_mid AND m.chain_id = ?
        WHERE (c.tg_comment_id IS NULL OR c.tg_comment_id = 0)
          AND (c.source IS NULL OR c.source = 'max')
-         AND (m.tg_thread_msg_id IS NULL OR m.tg_thread_msg_id = 0)
+         AND ${NO_USABLE_THREAD_SQL}
          AND p.timestamp >= ?`,
     )
     .get(chainId, cutoff) as { n: number }
@@ -98,19 +105,17 @@ export function purgeStaleUndeliverableComments(
         `SELECT c.rowid AS rid, c.comment_id AS commentId
          FROM comments c
          JOIN posts p ON p.post_id = c.post_id
-         LEFT JOIN post_comment_mapping m
-           ON m.max_mid = p.message_mid AND m.chain_id = ?
-         WHERE p.chat_id = ?
+         WHERE ABS(p.chat_id) = ABS(?)
            AND (c.tg_comment_id IS NULL OR c.tg_comment_id = 0)
            AND (c.source IS NULL OR c.source = 'max')
-           AND (m.tg_thread_msg_id IS NULL OR m.tg_thread_msg_id = 0)
+           AND ${NO_USABLE_THREAD_SQL}
            AND p.timestamp < ?
          LIMIT ?`,
       )
-      .all(chainId, chain.max_chat_id, staleCutoff, batchLimit) as Array<{
-      rid: number
-      commentId: string
-    }>
+      .all(chain.max_chat_id, chainId, staleCutoff, batchLimit) as Array<{
+        rid: number
+        commentId: string
+      }>
     const mark = db.prepare('UPDATE comments SET tg_comment_id = -(? + rowid) WHERE rowid = ?')
     for (const row of rows) {
       recordDeadLetter({

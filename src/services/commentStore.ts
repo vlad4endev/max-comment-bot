@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3'
 
 import { getDb } from '../db/database'
 import { logger } from '../utils/logger'
+import { UNDELIVERABLE_TG_COMMENT_ID_BASE } from './commentDeadLetterStore'
 
 import { postStore } from './postStore'
 import { pushAdminActivity } from './adminActivityStore'
@@ -1035,6 +1036,21 @@ export class CommentStore {
     return c
   }
 
+  /**
+   * Списывает комментарий как недоставляемый (сентинел как у stale-purge):
+   * убирает из очереди MAX→TG, чтобы цикл не крутил его вечно.
+   */
+  markCommentUndeliverable(commentId: string): boolean {
+    const result = getDb()
+      .prepare(
+        `UPDATE comments
+         SET tg_comment_id = -(? + rowid)
+         WHERE comment_id = ? AND (tg_comment_id IS NULL OR tg_comment_id = 0)`,
+      )
+      .run(UNDELIVERABLE_TG_COMMENT_ID_BASE, commentId)
+    return Number(result.changes) > 0
+  }
+
   setTgCommentId(
     commentId: string,
     tgChatId: number,
@@ -1131,12 +1147,13 @@ export class CommentStore {
 
   /**
    * Последний ответ администратора из MAX (не импортированный из TG-треда).
+   * Ответ с фото и без текста — тоже ответ.
    */
   latestMaxAdminReply(comment: Comment): CommentReply | null {
     const thread = existingRepliesList(comment)
     for (let i = thread.length - 1; i >= 0; i--) {
       const reply = thread[i]!
-      if (!reply.from_telegram && reply.text.trim()) {
+      if (!reply.from_telegram && (reply.text.trim() || (reply.photo_urls?.length ?? 0) > 0)) {
         return reply
       }
     }
@@ -1302,7 +1319,7 @@ export class CommentStore {
       listPendingThreadReplyForChat: db.prepare(
         `SELECT ${storageFieldsAliased} FROM comments c
          INNER JOIN posts p ON p.post_id = c.post_id
-         WHERE p.chat_id = ?
+         WHERE ABS(p.chat_id) = ABS(?)
            AND c.reply IS NOT NULL AND TRIM(c.reply) != ''
            AND (c.tg_thread_reply_id IS NULL OR c.tg_thread_reply_id = 0)
            AND NOT EXISTS (
@@ -1315,7 +1332,7 @@ export class CommentStore {
       listPendingMaxToTelegramForChat: db.prepare(
         `SELECT ${storageFieldsAliased} FROM comments c
          INNER JOIN posts p ON p.post_id = c.post_id
-         WHERE p.chat_id = ?
+         WHERE ABS(p.chat_id) = ABS(?)
            AND (c.source IS NULL OR c.source = 'max')
            AND (c.tg_comment_id IS NULL OR c.tg_comment_id = 0)
            AND NOT EXISTS (

@@ -51,14 +51,21 @@ const chainSyncLimit = pLimit(CHAIN_SYNC_CONCURRENCY)
 const chainSyncing = new Set<string>()
 
 function countPendingCommentsForChain(chainId: string): number {
+  // Одна связка max_mid ↔ несколько tg_msg_id (альбом/редактирование) — это норма.
+  // Комментарий «застрял», только если НИ у одной строки маппинга нет рабочего треда.
   const row = getDb()
     .prepare(
       `SELECT COUNT(*) AS n FROM comments c
        JOIN posts p ON p.post_id = c.post_id
-       LEFT JOIN post_comment_mapping m ON m.max_mid = p.message_mid AND m.chain_id = ?
        WHERE (c.tg_comment_id IS NULL OR c.tg_comment_id = 0)
          AND (c.source IS NULL OR c.source = 'max')
-         AND (m.tg_thread_msg_id IS NULL OR m.tg_thread_msg_id = 0)`,
+         AND NOT EXISTS (
+           SELECT 1 FROM post_comment_mapping m
+           WHERE m.max_mid = p.message_mid
+             AND m.chain_id = ?
+             AND m.tg_thread_msg_id IS NOT NULL
+             AND m.tg_thread_msg_id > 0
+         )`,
     )
     .get(chainId) as { n: number }
   return Number(row.n) || 0

@@ -55,7 +55,7 @@ import { telegramChannelNotifyLinkStore } from '../services/telegramChannelNotif
 import type { Post } from '../services/postStore'
 import { isPostCommentsClosedInMax, postStore, resolveChannelPostUrl } from '../services/postStore'
 import { commentsClosedInMaxMessage, commentsClosedUntilIso } from '../services/commentsBookingService'
-import { rememberPostIdAlias } from '../services/postIdAliasStore'
+import { findPostByAlias, rememberPostIdAlias } from '../services/postIdAliasStore'
 import { resolveMiniappPostOpen } from '../services/miniappPostRecovery'
 import { parseStartappPayload } from '../utils/startappPayload'
 import { stateManager } from '../services/stateManager'
@@ -714,15 +714,23 @@ async function resolveAdminCommentAccess(
   bot: Bot,
   input: { commentId: string; postId: string; chatId: number; userId: number },
 ): Promise<AdminCommentAccess> {
-  const post = postStore.getPost(input.postId)
-  if (!post || post.chat_id !== input.chatId) {
+  let post = postStore.getPost(input.postId) ?? findPostByAlias(input.postId)
+  if (!post) {
+    const comment = commentStore.getComment(input.commentId)
+    if (comment) {
+      post = postStore.getPost(comment.post_id)
+    }
+  }
+  const canonicalPostChatId = post ? (resolveCanonicalChannelChatId(post.chat_id) ?? post.chat_id) : null
+  const canonicalRequestChatId = resolveCanonicalChannelChatId(input.chatId) ?? input.chatId
+  if (!post || canonicalPostChatId !== canonicalRequestChatId) {
     return { ok: false, status: 404, error: 'post not found' }
   }
   if (!(await isUserChannelAdmin(bot, post.chat_id, input.userId))) {
     return { ok: false, status: 403, error: 'Только администраторы могут изменять комментарии' }
   }
   const comment = commentStore.getComment(input.commentId)
-  if (!comment || comment.post_id !== input.postId) {
+  if (!comment || comment.post_id !== post.post_id) {
     return { ok: false, status: 404, error: 'comment not found' }
   }
   return { ok: true, comment, post }
@@ -2298,8 +2306,18 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       }
     }
 
+    // resolvePostForMiniAppOpen мог вернуть канонический пост, отличный от post_id
+    // в ссылке (алиас pid_... / start_param). Пишем и синхронизируем только
+    // по каноническому post_id — иначе комментарий «теряется» и не уходит в TG.
+    if (post.post_id !== postId) {
+      logger.warn('POST /api/comment: post_id алиас — сохраняем под каноническим', {
+        requestedPostId: postId,
+        canonicalPostId: post.post_id,
+        chatId,
+      })
+    }
     const saved = commentStore.saveComment({
-      post_id: postId,
+      post_id: post.post_id,
       user_id: userId,
       username: saveUsername,
       text,
@@ -2308,12 +2326,12 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       ...(postedAsChannel ? { posted_as_channel: true } : {}),
     })
 
-    const newCount = postStore.incrementCommentCount(postId)
+    const newCount = postStore.incrementCommentCount(post.post_id)
     if (newCount === null) {
       res.status(500).json({ error: 'post update failed' })
       return
     }
-    const updatedPost = postStore.getPost(postId)
+    const updatedPost = postStore.getPost(post.post_id)
     if (updatedPost) {
       await postStore.updateButtonCaption(deps.bot, updatedPost)
     }
@@ -2334,7 +2352,7 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
         username: saveUsername,
         commentText: text,
         commentPhotoUrls: photoUrls,
-        postId,
+        postId: post.post_id,
         messageMid: post.message_mid,
       })
     } catch (err: unknown) {
@@ -2343,6 +2361,7 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
 
     res.json({
       comment_id: saved.comment_id,
+      post_id: post.post_id,
       timestamp: saved.timestamp,
       ...(saved.posted_as_channel ? { posted_as_channel: true } : {}),
       ...(saved.avatar_url ? { avatar_url: saved.avatar_url } : {}),
@@ -2374,8 +2393,18 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     if (gateMiniappActor(req, res, { route: 'POST /reply', claimedUserId: replierUserId, chatId }) === null) {
       return
     }
-    const post = postStore.getPost(postId)
-    if (!post || post.chat_id !== chatId) {
+    // Пост мог быть открыт по алиасу (pid_... / start_param): ищем и по алиасу,
+    // и через сам комментарий — иначе ответ «теряется» с ложным 404.
+    let post = postStore.getPost(postId) ?? findPostByAlias(postId)
+    if (!post) {
+      const comment = commentStore.getComment(commentId)
+      if (comment) {
+        post = postStore.getPost(comment.post_id)
+      }
+    }
+    const canonicalPostChatId = post ? (resolveCanonicalChannelChatId(post.chat_id) ?? post.chat_id) : null
+    const canonicalRequestChatId = resolveCanonicalChannelChatId(chatId) ?? chatId
+    if (!post || canonicalPostChatId !== canonicalRequestChatId) {
       res.status(404).json({ error: 'post not found' })
       return
     }
@@ -2420,7 +2449,7 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       (await resolveMemberDisplayName(deps.bot, post.chat_id, replierUserId)) ?? 'администратор'
 
     const existing = commentStore.getComment(commentId)
-    if (!existing || existing.post_id !== postId) {
+    if (!existing || existing.post_id !== post.post_id) {
       res.status(404).json({ error: 'comment not found' })
       return
     }
@@ -2444,14 +2473,14 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     }
 
     try {
-      await syncAdminCommentNotification(deps.bot, updated, postId, chatId)
+      await syncAdminCommentNotification(deps.bot, updated, post.post_id, chatId)
     } catch (err: unknown) {
       logger.warn('POST /api/reply: sync admin notification failed', { commentId, err })
     }
     try {
       await syncTelegramAdminCommentNotification({
         comment: updated,
-        postId,
+        postId: post.post_id,
         channelChatId: chatId,
         messageMid: post.message_mid,
       })
@@ -2466,7 +2495,7 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       userCommentText: updated.text,
       adminReplyText: adminText,
       adminReplyPhotoUrls: replyPhotoUrls,
-      postId,
+      postId: post.post_id,
       channelChatId: chatId,
     })
 
