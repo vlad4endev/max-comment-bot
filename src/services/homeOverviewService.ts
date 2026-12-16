@@ -18,10 +18,20 @@ export interface PendingBooking {
   post_title: string
   post_photo_url: string | null
   /** Платформа, где оставлена бронь (источник комментария). */
-  source: 'max' | 'telegram'
-  /** Для Telegram-брони: канал-источник поста (если известен). */
+  source: BookingSource
+  /** Канал-источник поста в Telegram, если пост пришёл из TG. */
   tg_channel_id: string | null
+  /** Для TG-брони: id комментария и чата обсуждений в Telegram. */
+  tg_comment_id: number | null
+  tg_chat_id: number | null
+  /** ID сообщения поста в MAX и его публичная ссылка. */
+  message_mid: string | null
+  max_post_url: string | null
+  /** ID поста в TG-канале (если пост пересылался из Telegram). */
+  tg_post_msg_id: number | null
 }
+
+export type BookingSource = 'max' | 'telegram'
 
 interface PendingRow {
   comment_id: string
@@ -35,6 +45,10 @@ interface PendingRow {
   post_text: string | null
   post_photo_url: string | null
   post_data: string
+  tg_comment_id: number | null
+  tg_chat_id: number | null
+  message_mid: string | null
+  source: string
 }
 
 function snippet(text: string, max: number): string {
@@ -62,19 +76,19 @@ function isAnswered(data: Record<string, unknown>): boolean {
 }
 
 export interface PendingBookingsOptions {
-  /** Откуда пришла бронь: комментарий в MAX или в Telegram. По умолчанию MAX. */
-  source?: 'max' | 'telegram'
+  /** Платформы, брони с которых нужны. По умолчанию обе. */
+  sources?: readonly BookingSource[]
   /**
-   * Только для Telegram: ID TG-каналов пользователя. Посты, у которых известен канал-источник
-   * вне этого списка, пропускаются (один MAX-канал может быть связан с несколькими TG-каналами).
+   * ID TG-каналов пользователя. Посты, у которых известен канал-источник вне этого списка,
+   * пропускаются (один MAX-канал может быть связан с несколькими TG-каналами).
    */
   tgChannelIds?: ReadonlySet<string>
 }
 
 /**
- * Брони с `since` без ответа админа. Бронь — первый не-канальный комментарий под постом.
- * `source: 'max'` — оставленные в MAX; `source: 'telegram'` — оставленные в Telegram-обсуждении
- * (они синхронизируются в MAX-пост и помечаются `answered_in_telegram`/ответом, когда админ ответил).
+ * Брони с `since` без ответа админа. Бронь — первый не-канальный комментарий под постом;
+ * платформа брони — платформа этого комментария (MAX или Telegram). Брони ВКонтакте не учитываются.
+ * Ответ из любой платформы (ответ в MAX или в TG-обсуждении) снимает бронь.
  */
 export function listPendingBookings(
   channelChatIds: number[],
@@ -82,22 +96,28 @@ export function listPendingBookings(
   options: PendingBookingsOptions = {},
   db: Database.Database = getDb(),
 ): PendingBooking[] {
-  const source = options.source ?? 'max'
+  const sources = [...new Set(options.sources ?? (['max', 'telegram'] as const))]
+  if (sources.length === 0) {
+    return []
+  }
   const ids = [...new Set(channelChatIds.map((id) => Math.abs(id)))]
   if (ids.length === 0) {
     return []
   }
   const placeholders = ids.map(() => '?').join(', ')
+  const sourcePlaceholders = sources.map(() => '?').join(', ')
   const rows = db
     .prepare(
       `SELECT c.comment_id, c.post_id, c.user_id, c.username, c.text, c.timestamp, c.data,
               p.chat_id AS chat_id, p.text AS post_text, p.photo_url AS post_photo_url,
-              p.data AS post_data
+              p.data AS post_data, p.message_mid AS message_mid,
+              c.tg_comment_id AS tg_comment_id, c.tg_chat_id AS tg_chat_id,
+              COALESCE(c.source, 'max') AS source
        FROM comments c
        INNER JOIN posts p ON p.post_id = c.post_id
        WHERE ABS(p.chat_id) IN (${placeholders})
          AND c.timestamp >= ?
-         AND COALESCE(c.source, 'max') = ?
+         AND COALESCE(c.source, 'max') IN (${sourcePlaceholders})
          AND COALESCE(json_extract(c.data, '$.posted_as_channel'), 0) != 1
          AND c.comment_id = (
            SELECT c2.comment_id FROM comments c2
@@ -107,7 +127,7 @@ export function listPendingBookings(
        ORDER BY c.timestamp DESC
        LIMIT ${MAX_SCAN_ROWS}`,
     )
-    .all(...ids, sinceIso, source) as PendingRow[]
+    .all(...ids, sinceIso, ...sources) as PendingRow[]
 
   const out: PendingBooking[] = []
   for (const row of rows) {
@@ -120,14 +140,16 @@ export function listPendingBookings(
       typeof postData.tg_channel_id === 'string' && postData.tg_channel_id.trim()
         ? postData.tg_channel_id.trim()
         : null
-    if (
-      source === 'telegram' &&
-      options.tgChannelIds &&
-      postTgChannel &&
-      !options.tgChannelIds.has(postTgChannel)
-    ) {
+    if (options.tgChannelIds && postTgChannel && !options.tgChannelIds.has(postTgChannel)) {
       continue
     }
+    const source: BookingSource = row.source === 'telegram' ? 'telegram' : 'max'
+    const tgPostMsgId =
+      typeof postData.tg_msg_id === 'number' && postData.tg_msg_id > 0 ? postData.tg_msg_id : null
+    const maxPostUrl =
+      typeof postData.channel_post_url === 'string' && postData.channel_post_url.trim()
+        ? postData.channel_post_url.trim()
+        : null
     const firstLine = (row.post_text ?? '')
       .split('\n')
       .map((l) => l.trim())
@@ -148,18 +170,14 @@ export function listPendingBookings(
       post_photo_url: row.post_photo_url?.trim() || null,
       source,
       tg_channel_id: postTgChannel,
+      tg_comment_id: source === 'telegram' ? row.tg_comment_id : null,
+      tg_chat_id: source === 'telegram' ? row.tg_chat_id : null,
+      message_mid: row.message_mid,
+      max_post_url: maxPostUrl,
+      tg_post_msg_id: tgPostMsgId,
     })
   }
   return out
-}
-
-/** Брони, оставленные в MAX (комментарии из Telegram/VK не учитываются). */
-export function listPendingMaxBookings(
-  channelChatIds: number[],
-  sinceIso: string,
-  db: Database.Database = getDb(),
-): PendingBooking[] {
-  return listPendingBookings(channelChatIds, sinceIso, { source: 'max' }, db)
 }
 
 export interface ChannelActivityStats {

@@ -3619,6 +3619,33 @@
   -webkit-box-orient: vertical;
 }
 .booking-post-channel { font-size: 11px; color: var(--muted); font-weight: 500; margin-top: 1px; }
+.bk-src {
+  display: inline-block;
+  margin-left: 7px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  vertical-align: 1px;
+}
+.bk-src-max { background: var(--accent-bg); color: var(--accent); }
+.bk-src-tg { background: rgba(42, 171, 238, 0.16); color: #2aabee; }
+.booking-actions { display: flex; gap: 8px; }
+.booking-actions .booking-reply,
+.booking-actions .booking-alt { flex: 1 1 0; min-width: 0; padding: 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.booking-actions .booking-alt { flex: 0 1 auto; padding: 0 14px; }
+.booking-alt {
+  min-height: 34px;
+  border: 1px solid var(--surface-border);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.booking-alt:active { transform: scale(0.985); opacity: 0.9; }
 .booking-reply {
   flex-shrink: 0;
   min-height: 34px;
