@@ -1,3 +1,4 @@
+import { refreshTelegramNotificationButtonsIfMiniAppUrlChanged } from './services/telegramNotificationButtonRefresh'
 import { createServer } from 'node:http'
 
 import {
@@ -287,6 +288,7 @@ async function main(): Promise<void> {
     .filter((c) => c.type === 'channel').length
   const enabledFlows = integrationsStore.getFlows().filter((f) => f.enabled)
   logMiniAppUrlDiagnostics(config.miniAppUrl, config.botNickname)
+  refreshTelegramNotificationButtonsIfMiniAppUrlChanged()
 
   logger.info('🚀 Бот запущен', {
     channelCount,

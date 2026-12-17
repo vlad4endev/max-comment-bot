@@ -32,6 +32,7 @@ import {
 } from '../services/channelPoller'
 import { ensurePostFromChannelMessage } from '../services/channelPostActions'
 import { commentStore } from '../services/commentStore'
+import { refreshTelegramCommentNotificationButtons } from '../services/telegramNotificationButtonRefresh'
 import { getPostLinkAutoRecoveryStats } from '../services/postLinkAutoRecovery'
 import { diagnosePostLinks } from '../services/postLinkDiagnostics'
 import {
@@ -524,6 +525,17 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
       admin_panel_user: config.adminPanelUser,
       log_ai: getLogAiPublicConfig(),
     })
+  })
+
+  secured.post('/telegram/refresh-notification-buttons', async (req, res) => {
+    const daysRaw = Number(isRecordBody(req.body) ? req.body.days : undefined)
+    const days = Number.isFinite(daysRaw) && daysRaw > 0 ? Math.min(daysRaw, 365) : undefined
+    try {
+      res.json(await refreshTelegramCommentNotificationButtons({ days }))
+    } catch (err) {
+      logger.warn('admin POST /telegram/refresh-notification-buttons failed', { err })
+      res.status(500).json({ error: 'Не удалось обновить кнопки уведомлений' })
+    }
   })
 
   secured.get('/backup', async (_req, res) => {
@@ -2527,4 +2539,8 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
   router.use(secured)
 
   return router
+}
+
+function isRecordBody(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
