@@ -20,7 +20,21 @@ interface Bucket {
 
 const MAX_TRACKED_KEYS = 50_000
 
+/**
+ * За Cloudflare `req.ip` — адрес edge-узла CF (или nginx), общий для тысяч людей: лимитеры
+ * срабатывали бы на всех сразу. `TRUST_CLOUDFLARE=1` берёт реальный IP из `CF-Connecting-IP`.
+ * Включайте, только если origin закрыт от прямого доступа (иначе заголовок можно подделать).
+ */
+const trustCloudflare = ['1', 'true', 'yes'].includes((process.env.TRUST_CLOUDFLARE ?? '').trim().toLowerCase())
+
 export function clientIp(req: express.Request): string {
+  if (trustCloudflare) {
+    const cf = req.headers['cf-connecting-ip']
+    const value = Array.isArray(cf) ? cf[0] : cf
+    if (typeof value === 'string' && value.trim() !== '') {
+      return value.trim()
+    }
+  }
   return req.ip || req.socket.remoteAddress || 'unknown'
 }
 
