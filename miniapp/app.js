@@ -104,6 +104,13 @@
       if (el) el.classList.add('hidden')
     }
 
+    function showMiniappLoading() {
+      var el = document.getElementById('miniappLoading')
+      if (!el) return
+      el.textContent = 'Загрузка…'
+      el.classList.remove('hidden')
+    }
+
     function fetchWithTimeout(url, options, timeoutMs) {
       var ms = timeoutMs || 8000
       if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
@@ -1138,8 +1145,9 @@
       } else if (hasPostContext) {
         viewHome.classList.add('hidden');
         viewJoin.classList.add('hidden');
-        viewComments.classList.remove('hidden');
+        viewComments.classList.add('hidden');
         if (viewGate) viewGate.classList.add('hidden');
+        showMiniappLoading();
       } else {
         viewHome.classList.remove('hidden');
         viewComments.classList.add('hidden');
@@ -2856,22 +2864,46 @@
         });
     }
 
-    function bootComments() {
-      if (!hasPostContext || joinChannelId) return;
-
+    function closeCommentsQuietly() {
+      window.__miniappCommentsSuppressed = true;
+      if (typeof window.__miniappCommentsPollStop === 'function') {
+        window.__miniappCommentsPollStop();
+      }
       viewHome.classList.add('hidden');
       viewJoin.classList.add('hidden');
+      viewComments.classList.add('hidden');
       if (viewGate) viewGate.classList.add('hidden');
-      viewComments.classList.remove('hidden');
+      showMiniappLoading();
+      var bridges = [];
+      var active = getWebAppBridge();
+      if (active) bridges.push(active);
+      if (window.WebApp) bridges.push(window.WebApp);
+      if (window.Telegram && window.Telegram.WebApp) bridges.push(window.Telegram.WebApp);
+      bridges.forEach(function (b) {
+        try {
+          if (b && typeof b.close === 'function') b.close();
+        } catch (eClose) {}
+      });
+    }
+
+    function bootComments(options) {
+      if (!hasPostContext || joinChannelId) return;
+      if (window.__miniappCommentsBooted) return;
 
       var uid =
         getBridgeNumericUserId(user) ||
         parseInt(mergedParams.get('user_id') || '', 10) ||
         null;
-
-      if (window.__miniappCommentsBooted) return;
+      var allowWithoutUser = !!(options && options.allowWithoutUser);
+      if (!uid && !allowWithoutUser) return;
 
       window.__miniappCommentsBooted = true;
+
+      viewHome.classList.add('hidden');
+      viewJoin.classList.add('hidden');
+      if (viewGate) viewGate.classList.add('hidden');
+      viewComments.classList.add('hidden');
+      showMiniappLoading();
 
       if (window.visualViewport) {
         var shellEl = document.querySelector('.shell')
@@ -2920,14 +2952,23 @@
       }
 
       function openCommentsAfterStatusCheck() {
+        hideMiniappLoading();
         if (viewGate) viewGate.classList.add('hidden');
         viewComments.classList.remove('hidden');
         loadPostAndComments();
       }
 
-      openCommentsAfterStatusCheck();
+      function beginComments(statusData) {
+        if (statusData && statusData.is_admin) {
+          mergedParams.set('admin', '1');
+        }
+        openCommentsAfterStatusCheck();
+      }
 
-      if (!uid) return;
+      if (!uid) {
+        beginComments(null);
+        return;
+      }
 
       var statusQs =
         '?user_id=' +
@@ -2950,11 +2991,15 @@
           return r.json();
         })
         .then(function (data) {
-          if (data && data.is_admin) {
-            mergedParams.set('admin', '1');
+          if (data && data.comments_available === false) {
+            closeCommentsQuietly();
+            return;
           }
+          beginComments(data);
         })
-        .catch(function () {});
+        .catch(function () {
+          beginComments(null);
+        });
     }
 
     function loadPostAndComments() {
@@ -5454,6 +5499,10 @@
                 return false;
               }
               if (isMissingPostPayload(p)) {
+                if (p && p.retryable === false) {
+                  closeCommentsQuietly();
+                  return false;
+                }
                 if (attempt < maxAttempts - 1) {
                   attempt += 1;
                   postPreviewTextEl.textContent = 'Подключаем комментарии…';
@@ -6134,6 +6183,7 @@
       postLoadPromise.catch(function () {});
       Promise.all([postLoadPromise, refreshAdminStateFromServer()])
         .then(function () {
+          if (window.__miniappCommentsSuppressed) return;
           return loadComments(true);
         })
         .catch(function () {})
@@ -6204,6 +6254,7 @@
         commentsPollTimer = null;
         document.removeEventListener('visibilitychange', onCommentsPollVisibility);
       };
+      if (window.__miniappCommentsSuppressed) return;
       document.addEventListener('visibilitychange', onCommentsPollVisibility);
       scheduleCommentsPoll(COMMENTS_POLL_BASE_MS);
     }
@@ -6236,8 +6287,9 @@
           if (hasPostContext && !joinChannelId) {
             viewHome.classList.add('hidden');
             viewJoin.classList.add('hidden');
-            viewComments.classList.remove('hidden');
+            viewComments.classList.add('hidden');
             if (viewGate) viewGate.classList.add('hidden');
+            showMiniappLoading();
             bootComments();
           } else if (!hasPostContext) {
             bootHome();
@@ -6249,9 +6301,10 @@
           if (hasPostContext && !joinChannelId) {
             viewHome.classList.add('hidden');
             viewJoin.classList.add('hidden');
-            viewComments.classList.remove('hidden');
+            viewComments.classList.add('hidden');
             if (viewGate) viewGate.classList.add('hidden');
-            bootComments();
+            showMiniappLoading();
+            bootComments({ allowWithoutUser: true });
             return;
           }
           var homeErrEl = document.getElementById('homeErr');
@@ -6283,8 +6336,9 @@
             window.clearInterval(lateStartTimer);
             viewHome.classList.add('hidden');
             viewJoin.classList.add('hidden');
-            viewComments.classList.remove('hidden');
+            viewComments.classList.add('hidden');
             if (viewGate) viewGate.classList.add('hidden');
+            showMiniappLoading();
             bootComments();
             return;
           }
