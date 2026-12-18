@@ -30,6 +30,10 @@ import {
 } from '../services/resolveChannelChatId'
 import { ensurePostFromChannelMessage, isUserChannelAdmin } from '../services/channelPostActions'
 import { evaluateComment } from '../services/antispamService'
+import {
+  expandCommentAccessUserIds,
+  isCommentPageDeniedForUsers,
+} from '../services/commentPageGate'
 import type { Comment } from '../services/commentStore'
 import { commentStore } from '../services/commentStore'
 import { subscriberStore } from '../services/subscriberStore'
@@ -678,6 +682,60 @@ function collectGateUserIds(platformUserId: number, isTelegram: boolean): number
   return ids
 }
 
+function collectRequestCommentAccessIds(req: express.Request): number[] {
+  const isTelegram = isTelegramMiniappPlatform(req)
+  const seeds: number[] = []
+  const verified = resolveVerifiedMiniappUserId(req)
+  if (verified) {
+    seeds.push(verified)
+  }
+  const headerId = parsePositiveInt(parseHeaderString(req.headers['x-miniapp-user-id']))
+  if (headerId) {
+    seeds.push(headerId)
+  }
+  const queryId = parsePositiveInt(req.query.user_id)
+  if (queryId) {
+    seeds.push(queryId)
+  }
+  if (isRecord(req.body)) {
+    const bodyId = parsePositiveInt(req.body.user_id)
+    if (bodyId) {
+      seeds.push(bodyId)
+    }
+  }
+  const out = new Set<number>()
+  for (const id of seeds) {
+    for (const linked of expandCommentAccessUserIds(id, isTelegram)) {
+      out.add(linked)
+    }
+    if (!isTelegram) {
+      for (const linked of expandCommentAccessUserIds(id, true)) {
+        out.add(linked)
+      }
+    }
+  }
+  return [...out]
+}
+
+/**
+ * Ограниченный пользователь не должен получить ленту.
+ * Ответ вызывающего кода — как у отсутствующего поста, без причины.
+ */
+function isRequestCommentPageDenied(
+  req: express.Request,
+  chatId: number | null,
+  channelAdminOverride?: boolean,
+): boolean {
+  const ids = collectRequestCommentAccessIds(req)
+  if (ids.length === 0) {
+    return false
+  }
+  const channelAdmin =
+    channelAdminOverride ??
+    (chatId !== null && ids.some((id) => isChannelAdminFromSnapshot(id, chatId)))
+  return isCommentPageDeniedForUsers(ids, channelAdmin)
+}
+
 function userHasPriorMiniappActivity(userIds: number[], channelChatId: number | null): boolean {
   for (const id of userIds) {
     if (userHasAnyComment(id)) {
@@ -1196,10 +1254,19 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     }
 
     const showSubscribeBanner = !isSubscriber && !isAdmin
+    const accessIds = new Set<number>(expandCommentAccessUserIds(userId, isTelegram))
+    const verifiedAccessId = resolveVerifiedMiniappUserId(req)
+    if (verifiedAccessId) {
+      for (const id of expandCommentAccessUserIds(verifiedAccessId, isTelegram)) {
+        accessIds.add(id)
+      }
+    }
+    const commentsAvailable = !isCommentPageDeniedForUsers([...accessIds], isAdmin)
     res.json({
       started: isSubscriber,
       is_admin: isAdmin,
       show_subscribe_banner: showSubscribeBanner,
+      comments_available: commentsAvailable,
       bot_nickname: isTelegram ? 'commentvmax_bot' : config.BOT_NICKNAME,
       telegram_bot_username: isTelegram ? 'commentvmax_bot' : null,
     })
@@ -2588,6 +2655,18 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       Date.now() - ARCHIVE_TTL_DAYS * 24 * 60 * 60 * 1000,
     ).toISOString()
 
+    if (isRequestCommentPageDenied(req, chatIdRaw)) {
+      res.status(200).json({
+        ok: false,
+        is_archived: false,
+        error: 'post_not_found',
+        archived_reason: 'deleted',
+        retryable: false,
+        ttl_days: ARCHIVE_TTL_DAYS,
+      })
+      return
+    }
+
     const post = await resolvePostForMiniAppOpen(
       req.params.postId,
       chatIdRaw,
@@ -2714,6 +2793,10 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       userId: requestUserId,
       chatId: chatIdRaw,
     })
+    if (isRequestCommentPageDenied(req, chatIdRaw)) {
+      res.status(404).json({ error: 'post not found' })
+      return
+    }
     const post = await resolvePostForMiniAppOpen(postId, chatIdRaw, messageMid, startParamHeader)
     if (!post) {
       res.status(404).json({ error: 'post not found' })
@@ -2831,6 +2914,10 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
 
     // Snapshot + live API: админов антиспам не трогает даже если getChatMembers временно падает.
     const isChannelAdmin = await isUserAdminOfChannel(deps.bot, chatId, userId)
+    if (isRequestCommentPageDenied(req, chatId, isChannelAdmin)) {
+      res.status(404).json({ error: 'post not found' })
+      return
+    }
     const postAsChannel = isChannelAdmin
     let saveUsername = username
     let avatarUrl = avatarFromClient
@@ -2951,6 +3038,10 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       return
     }
     if (gateMiniappActor(req, res, { route: 'POST /reply', claimedUserId: replierUserId, chatId }) === null) {
+      return
+    }
+    if (isRequestCommentPageDenied(req, chatId, true)) {
+      res.status(404).json({ error: 'post not found' })
       return
     }
     // Пост мог быть открыт по алиасу (pid_... / start_param): ищем и по алиасу,
@@ -3088,6 +3179,10 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     if (actorUserId === null) {
       return
     }
+    if (isRequestCommentPageDenied(req, chatId, true)) {
+      res.status(404).json({ error: 'post not found' })
+      return
+    }
 
     const access = await resolveAdminCommentAccess(deps.bot, {
       commentId,
@@ -3123,6 +3218,10 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       chatId: input.chatId,
     })
     if (actorUserId === null) {
+      return
+    }
+    if (isRequestCommentPageDenied(req, input.chatId, true)) {
+      res.status(404).json({ error: 'post not found' })
       return
     }
     const access = await resolveAdminCommentAccess(deps.bot, {
@@ -3228,6 +3327,10 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     if (actorUserId === null) {
       return
     }
+    if (isRequestCommentPageDenied(req, chatId, true)) {
+      res.status(404).json({ error: 'post not found' })
+      return
+    }
     const access = await resolveAdminCommentAccess(deps.bot, {
       commentId,
       postId,
@@ -3270,6 +3373,10 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       chatId: input.chatId,
     })
     if (actorUserId === null) {
+      return
+    }
+    if (isRequestCommentPageDenied(req, input.chatId, true)) {
+      res.status(404).json({ error: 'post not found' })
       return
     }
     const access = await resolveAdminCommentAccess(deps.bot, {
