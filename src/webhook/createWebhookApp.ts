@@ -10,13 +10,16 @@ import express from 'express'
 import { createAdminRouter } from '../api/adminRoutes'
 import { listTgChainsSync } from '../api/adminPanelState'
 import { createChannelImportRouter } from '../api/channelImportRoutes'
+import { createChannelPanelRouter } from '../api/channelPanelRoutes'
 import {
   createFlowsRouter,
   createIntegrationsAnalyticsRouter,
   createIntegrationsRouter,
 } from '../api/integrationsRoutes'
 import { createCommentApiRouter } from '../api/routes'
-import { isAdminPanelSessionValid } from '../middleware/adminAuth'
+import { isAdminPanelSessionValid, parseCookieHeader } from '../middleware/adminAuth'
+import { config } from '../config'
+import { CHANNEL_PANEL_COOKIE_NAME, verifyChannelPanelSession } from '../services/channelPanelAuth'
 import { logger } from '../utils/logger'
 import { enqueueUpdate } from '../utils/updateQueue'
 import { dispatchBotUpdate } from './dispatchUpdate'
@@ -272,6 +275,36 @@ export function createHttpApp(options: HttpAppOptions): express.Express {
   }
   app.get('/admin', sendAdminIndex)
   app.get('/admin/', sendAdminIndex)
+
+  const sendAdminPanelFile = (res: express.Response, file: string): void => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    res.sendFile(join(adminPanelRoot, file), (err) => {
+      if (err) {
+        logSendFileFailure(`/admin/${file}`, err)
+        if (!res.headersSent) {
+          res.status(500).end()
+        }
+      }
+    })
+  }
+  const hasChannelPanelSession = (req: express.Request): boolean =>
+    verifyChannelPanelSession(
+      config.adminPanelSessionSecret,
+      parseCookieHeader(req.headers.cookie, CHANNEL_PANEL_COOKIE_NAME),
+    ) !== null || isAdminPanelSessionValid(req)
+  const sendChannelPanel = (req: express.Request, res: express.Response): void => {
+    if (!hasChannelPanelSession(req)) {
+      res.redirect(302, '/admin/channel/login')
+      return
+    }
+    sendAdminPanelFile(res, 'channel.html')
+  }
+  app.get('/admin/channel', sendChannelPanel)
+  app.get('/admin/channel/', sendChannelPanel)
+  app.get('/admin/channel/login', (_req, res) => sendAdminPanelFile(res, 'channel-login.html'))
+
+  app.use('/api/channel-panel', createChannelPanelRouter({ bot: options.bot }))
 
   app.use('/api/admin', createAdminRouter({ bot: options.bot }))
 

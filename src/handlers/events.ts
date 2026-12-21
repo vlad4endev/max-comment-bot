@@ -40,6 +40,7 @@ import { buildTelegramNotifyInviteUrlForMaxChannel } from '../services/maxChanne
 import { buildBotJoinUrl } from '../utils/deeplink'
 import { logger } from '../utils/logger'
 import { recordUserIncident } from '../services/userIncidentStore'
+import { createChannelPanelLoginLink } from '../services/channelPanelAuth'
 
 /** Mini App deeplink (`startapp` → `initDataUnsafe.start_param`). */
 function buildBotStartappUrl(startappPayload: string): string {
@@ -80,6 +81,11 @@ async function handlePrivateChatMessage(bot: Bot, message: Message, user: User):
     return
   }
 
+  if (/^\/(panel|admin)(?:@\S+)?(?:\s|$)/i.test(messageText)) {
+    await sendChannelPanelLoginLink(bot, chatId, userId)
+    return
+  }
+
   if (/^\/start\b/i.test(messageText)) {
     const alreadyRegistered = subscriberStore.hasSubscriber(userId)
     subscriberStore.addSubscriber(userId)
@@ -106,6 +112,40 @@ async function handlePrivateChatMessage(bot: Bot, message: Message, user: User):
   subscriberStore.addSubscriber(userId)
   logger.info('New subscriber registered via private message', { userId, messageText })
   await trySendBotActivationWelcome(bot, chatId)
+}
+
+/** Bot command /panel: one-time link to the channel admin web cabinet. */
+async function sendChannelPanelLoginLink(bot: Bot, chatId: number, userId: number): Promise<void> {
+  try {
+    const channels = await findRegisteredChannelsWhereUserIsAdmin(bot, userId)
+    if (channels.length === 0 && userId !== config.ownerUserId) {
+      await bot.api.sendMessageToChat(
+        chatId,
+        'Веб-кабинет доступен администраторам каналов, подключённых к боту. Добавьте бота в свой канал администратором и повторите /panel.',
+      )
+      return
+    }
+    const link = createChannelPanelLoginLink(userId)
+    if (!link) {
+      await bot.api.sendMessageToChat(chatId, 'Веб-кабинет временно недоступен: адрес сервера не настроен.')
+      return
+    }
+    const titles = channels
+      .map((c) => c.title?.trim())
+      .filter((t): t is string => Boolean(t))
+      .slice(0, 5)
+    const text =
+      '🖥 Кабинет администратора канала\n\n' +
+      (titles.length > 0 ? `Каналы: ${titles.join(', ')}${channels.length > titles.length ? ' и др.' : ''}\n\n` : '') +
+      'Комментарии, статистика, подписчики и администраторы — в одном месте.\n' +
+      `Ссылка одноразовая и действует ${Math.round(link.expires_in_sec / 60)} минут. Не пересылайте её никому.`
+    await bot.api.sendMessageToChat(chatId, text, {
+      attachments: [Keyboard.inlineKeyboard([[Keyboard.button.link('🖥 Открыть кабинет', link.url)]])],
+    })
+    logger.info('channel panel login link sent', { userId, channels: channels.length })
+  } catch (err: unknown) {
+    logger.warn('sendChannelPanelLoginLink failed', { userId, err })
+  }
 }
 
 function buildMiniAppHomeUrl(): string {

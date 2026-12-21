@@ -234,6 +234,22 @@ function initSchema(targetDb: Database.Database): void {
       PRIMARY KEY (channel_chat_id, user_id)
     );
 
+    CREATE TABLE IF NOT EXISTS channel_user_bans (
+      channel_chat_id      INTEGER NOT NULL,
+      user_id              INTEGER NOT NULL,
+      banned_by            INTEGER,
+      reason               TEXT,
+      created_at           TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (channel_chat_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS channel_panel_login_tokens (
+      token_hash           TEXT PRIMARY KEY,
+      user_id              INTEGER NOT NULL,
+      expires_at           INTEGER NOT NULL,
+      used_at              INTEGER
+    );
+
     CREATE TABLE IF NOT EXISTS channel_subscribers_sync (
       channel_chat_id      INTEGER PRIMARY KEY,
       last_synced_at       TEXT NOT NULL,
