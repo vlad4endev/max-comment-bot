@@ -114,7 +114,7 @@ function mapActionToOutcome(
       return {
         outcome: 'ban',
         allowed: false,
-        userMessage: 'Комментирование ограничено из-за нарушений.',
+        userMessage: 'Комментарий не прошёл проверку на спам.',
       }
     default:
       return { outcome: 'allow', allowed: true }
@@ -206,7 +206,7 @@ export function evaluateComment(input: AntispamInput): AntispamEvaluation {
       spamScore: 999,
       categories: ['blacklist'],
       reason,
-      userMessage: 'Комментирование ограничено.',
+      userMessage: 'Комментарий не прошёл проверку на спам.',
     }
   }
 

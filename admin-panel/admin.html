@@ -6,10 +6,8 @@
   <meta http-equiv="Cache-Control" content="no-store" />
   <title>CommentBot — Панель управления</title>
   <link rel="icon" href="/admin/assets/favicon.svg" type="image/svg+xml" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/admin/assets/admin.css?v=20260912-vk-chains" />
+  <link rel="preload" href="/admin/assets/fonts/inter-cyrillic.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/admin/assets/admin.css?v=20261221-admin-ux" />
   <link rel="stylesheet" href="/admin/assets/autoposts.css?v=20260912-ap-ux" />
 </head>
 <body>
@@ -28,6 +26,11 @@
           <div class="brand-sub">Панель управления</div>
         </div>
       </div>
+      <button type="button" class="sidebar-search" id="cmdkOpen">
+        <i data-lucide="search"></i>
+        <span>Быстрый переход</span>
+        <kbd>Ctrl K</kbd>
+      </button>
       <nav class="sidebar-nav" id="sidebarNav"></nav>
       <div class="sidebar-footer">
         <div class="bot-status" id="botStatus">
@@ -63,9 +66,9 @@
   <div id="modalRoot"></div>
   <div id="toastRoot" class="toast-root"></div>
 
-  <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+  <script src="/admin/assets/vendor/lucide-0.468.0.min.js?v=0.468.0"></script>
   <script src="/admin/assets/ap-text-editor.js?v=20260912-ap-ux"></script>
   <script src="/admin/assets/autoposts.js?v=20260912-ap-ux"></script>
-  <script src="/admin/assets/admin.js?v=20260912-vk-chains"></script>
+  <script src="/admin/assets/admin.js?v=20261221-admin-ux"></script>
 </body>
 </html>

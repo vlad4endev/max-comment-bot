@@ -9,11 +9,8 @@ import { isAdminPanelSessionValid, parseCookieHeader } from '../middleware/admin
 import { createRateLimiter } from '../middleware/rateLimit'
 import { resolveChannelAdminAccess } from '../services/channelAdminAccess'
 import { channelAdminPermissionStore } from '../services/channelAdminPermissionStore'
-import {
-  deleteChannelComment,
-  deleteChannelReply,
-  runChannelReplySideEffects,
-} from '../services/channelCommentActions'
+import { deleteChannelComment, deleteChannelReply } from '../services/channelCommentActions'
+import { propagateChannelReply } from '../services/channelReplyService'
 import { channelNotifyLinkStore } from '../services/channelNotifyLinkStore'
 import {
   CHANNEL_PANEL_COOKIE_NAME,
@@ -520,12 +517,13 @@ export function createChannelPanelRouter(deps: ChannelPanelRouterDeps): express.
     }
     logger.info('channel-panel: reply', { chatId: access.chatId, commentId: updated.comment_id, by: actor.userId })
     res.json({ comment: toWireComment(updated, found.post, channelUserBanStore.isBanned(access.chatId, updated.user_id)) })
-    await runChannelReplySideEffects(deps.bot, {
-      updated,
+    await propagateChannelReply(deps.bot, {
+      comment: updated,
       post: found.post,
-      chatId: access.chatId,
-      adminText: text,
-      photoUrls: [],
+      channelChatId: access.chatId,
+      replyText: text,
+      replyPhotoUrls: [],
+      logContext: 'channel-panel reply',
     })
   })
 

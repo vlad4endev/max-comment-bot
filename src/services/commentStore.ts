@@ -407,6 +407,8 @@ export function replyToNotificationLogEntry(
   }
 }
 
+export type AdminCommentStatusFilter = 'answered' | 'pending'
+
 export interface AdminCommentListRow {
   comment: Comment
   post_preview: string
@@ -419,8 +421,7 @@ export class CommentStore {
     listAllNewest: Database.Statement
     listByChannelChatId: Database.Statement
     listByChannelChatIdLimit: Database.Statement
-    listByChannelChatIdAdmin: Database.Statement
-    listByChannelChatIdAdminSearch: Database.Statement
+    countByStatusForChannelChatId: Database.Statement
     countByChannelChatId: Database.Statement
     aggregateByUser: Database.Statement
     latestUsernameByUserId: Database.Statement
@@ -793,23 +794,36 @@ export class CommentStore {
    */
   listCommentsForChannelAdminPage(
     chatId: number,
-    options?: { limit?: number; q?: string },
+    options?: { limit?: number; q?: string; status?: AdminCommentStatusFilter },
   ): AdminCommentListRow[] {
     const limitRaw = options?.limit ?? 100
     const limit = Math.min(Math.max(Number.isFinite(limitRaw) ? limitRaw : 100, 1), 500)
     const q = (options?.q ?? '').trim().toLowerCase()
-    const rows =
-      q === ''
-        ? (this.getStatements().listByChannelChatIdAdmin.all(chatId, limit) as Array<
-            CommentStorageRow & { post_preview: string }
-          >)
-        : (this.getStatements().listByChannelChatIdAdminSearch.all(
-            chatId,
-            `%${q}%`,
-            `%${q}%`,
-            `%${q}%`,
-            limit,
-          ) as Array<CommentStorageRow & { post_preview: string }>)
+    const where = ['p.chat_id = ?']
+    const params: Array<string | number> = [chatId]
+    if (q !== '') {
+      where.push(
+        `(LOWER(c.text) LIKE ? OR LOWER(c.username) LIKE ? OR LOWER(c.post_id) LIKE ? OR LOWER(COALESCE(p.text, '')) LIKE ?)`,
+      )
+      params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`)
+    }
+    if (options?.status === 'answered') {
+      where.push(`c.reply IS NOT NULL AND TRIM(c.reply) != ''`)
+    } else if (options?.status === 'pending') {
+      where.push(`(c.reply IS NULL OR TRIM(c.reply) = '')`)
+    }
+    params.push(limit)
+    const rows = getDb()
+      .prepare(
+        `SELECT c.data, c.tg_comment_id, c.tg_chat_id, c.source, c.synced, c.tg_thread_reply_id, c.max_comment_id,
+                COALESCE(NULLIF(TRIM(p.text), ''), c.post_id) AS post_preview
+         FROM comments c
+         INNER JOIN posts p ON p.post_id = c.post_id
+         WHERE ${where.join(' AND ')}
+         ORDER BY c.timestamp DESC
+         LIMIT ?`,
+      )
+      .all(...params) as Array<CommentStorageRow & { post_preview: string }>
     const out: AdminCommentListRow[] = []
     for (const row of rows) {
       const comment = commentFromStorageRow(row)
@@ -872,6 +886,16 @@ export class CommentStore {
   countCommentsByChatId(chatId: number): number {
     const row = this.getStatements().countByChannelChatId.get(chatId) as { n: number }
     return Number(row.n) || 0
+  }
+
+  countCommentsByStatusForChatId(chatId: number): { total: number; answered: number; pending: number } {
+    const row = this.getStatements().countByStatusForChannelChatId.get(chatId) as {
+      total: number | null
+      answered: number | null
+    }
+    const total = Number(row.total) || 0
+    const answered = Number(row.answered) || 0
+    return { total, answered, pending: total - answered }
   }
 
   removeCommentsByPostIds(postIds: Set<string>): number {
@@ -1218,28 +1242,12 @@ export class CommentStore {
          ORDER BY c.timestamp DESC
          LIMIT ?`,
       ),
-      listByChannelChatIdAdmin: db.prepare(
-        `SELECT ${storageFieldsAliased},
-                COALESCE(NULLIF(TRIM(p.text), ''), c.post_id) AS post_preview
+      countByStatusForChannelChatId: db.prepare(
+        `SELECT COUNT(*) AS total,
+                SUM(CASE WHEN c.reply IS NOT NULL AND TRIM(c.reply) != '' THEN 1 ELSE 0 END) AS answered
          FROM comments c
          INNER JOIN posts p ON p.post_id = c.post_id
-         WHERE p.chat_id = ?
-         ORDER BY c.timestamp DESC
-         LIMIT ?`,
-      ),
-      listByChannelChatIdAdminSearch: db.prepare(
-        `SELECT ${storageFieldsAliased},
-                COALESCE(NULLIF(TRIM(p.text), ''), c.post_id) AS post_preview
-         FROM comments c
-         INNER JOIN posts p ON p.post_id = c.post_id
-         WHERE p.chat_id = ?
-           AND (
-             LOWER(c.text) LIKE ?
-             OR LOWER(c.username) LIKE ?
-             OR LOWER(c.post_id) LIKE ?
-           )
-         ORDER BY c.timestamp DESC
-         LIMIT ?`,
+         WHERE p.chat_id = ?`,
       ),
       countByChannelChatId: db.prepare(
         `SELECT COUNT(*) AS n FROM comments c

@@ -3,50 +3,11 @@ import type { Bot } from '@maxhub/max-bot-api'
 import { logger } from '../utils/logger'
 import type { Comment } from './commentStore'
 import { commentStore } from './commentStore'
-import { notifyUserAboutMiniappReply, syncAdminCommentNotification } from './notificationService'
+import { syncAdminCommentNotification } from './notificationService'
 import type { Post } from './postStore'
 import { postStore } from './postStore'
 import { syncTelegramAdminCommentNotification } from './telegramAdminNotificationService'
-import { deleteMaxCommentInTelegram, syncAdminReplyToTelegramThread } from './telegramThreadReplySync'
-
-/** Copies a fresh channel reply to Telegram, refreshes admin notifications and notifies the author. Never throws. */
-export async function runChannelReplySideEffects(
-  bot: Bot,
-  input: { updated: Comment; post: Post; chatId: number; adminText: string; photoUrls: string[] },
-): Promise<void> {
-  const { updated, post, chatId } = input
-  const commentId = updated.comment_id
-  void syncAdminReplyToTelegramThread(bot, updated, post).catch((err: unknown) => {
-    logger.warn('channel reply: sync TG thread failed', { commentId, err })
-  })
-  try {
-    await syncAdminCommentNotification(bot, updated, post.post_id, chatId)
-  } catch (err: unknown) {
-    logger.warn('channel reply: sync admin notification failed', { commentId, err })
-  }
-  try {
-    await syncTelegramAdminCommentNotification({
-      comment: updated,
-      postId: post.post_id,
-      channelChatId: chatId,
-      messageMid: post.message_mid,
-    })
-  } catch (err: unknown) {
-    logger.warn('channel reply: sync TG admin notification failed', { commentId, err })
-  }
-  void notifyUserAboutMiniappReply(bot, {
-    userId: Number(updated.user_id),
-    commentId,
-    postText: post.text,
-    userCommentText: updated.text,
-    adminReplyText: input.adminText,
-    adminReplyPhotoUrls: input.photoUrls,
-    postId: post.post_id,
-    channelChatId: chatId,
-  }).catch((err: unknown) => {
-    logger.warn('channel reply: notify user failed', { commentId, err })
-  })
-}
+import { deleteMaxCommentInTelegram } from './telegramThreadReplySync'
 
 /**
  * Removes a comment and its copies: Telegram thread message, admin notifications, post button counter.
