@@ -9,6 +9,7 @@ import { config, getTelegramToken } from '../config'
 import { getDb } from '../db/database'
 import { checkAdminAuth } from '../middleware/adminAuth'
 import { createRateLimiter } from '../middleware/rateLimit'
+import { registerPasskeyLoginRoutes, registerPasskeyManagementRoutes } from './adminPasskeyRoutes'
 import {
   normalizeCommentSyncKeywords,
   normalizeCommentSyncMatchMode,
@@ -689,6 +690,8 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
     res.json({ ok: true })
   })
 
+  registerPasskeyLoginRoutes(router, { sessionMaxAgeSec, secureCookie })
+
   router.post('/panel-logout', (_req, res) => {
     res.setHeader('Set-Cookie', adminPanelLogoutCookieHeader(secureCookie))
     res.json({ ok: true })
@@ -696,6 +699,7 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
 
   const secured = express.Router()
   secured.use(checkAdminAuth)
+  registerPasskeyManagementRoutes(secured)
 
   secured.get('/settings', (_req, res) => {
     res.json({
