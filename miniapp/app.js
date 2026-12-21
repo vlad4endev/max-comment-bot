@@ -262,6 +262,7 @@
       post_not_found: 'Пост не найден или удалён.',
       'comment not found': 'Комментарий не найден.',
       comments_closed: 'Комментарии временно закрыты. Обсуждение ведётся в Telegram.',
+      banned: 'Администратор канала ограничил вам возможность комментировать.',
       'Доступ запрещён': 'Недостаточно прав для этого действия.',
       'Только администраторы могут изменять комментарии': 'Изменять комментарии могут только администраторы.',
       'owner cannot be disabled': 'Владельца канала нельзя отключить.',
@@ -1079,6 +1080,42 @@
             btn.disabled = false
             btn.textContent = 'Сохранить настройки'
           }
+        })
+    }
+
+    function openChannelWebPanel() {
+      var btn = document.getElementById('settingsWebPanelBtn')
+      if (btn) btn.disabled = true
+      apiFetch('/api/channel-panel-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      })
+        .then(function (r) {
+          return r.json().then(function (data) {
+            return { ok: r.ok, data: data || {} }
+          })
+        })
+        .then(function (x) {
+          if (!x.ok || !x.data.url) {
+            showToast(x.data.message || x.data.error, 'Не удалось открыть веб-кабинет')
+            return
+          }
+          var url = x.data.url
+          var bridge = getWebAppBridge()
+          try {
+            if (bridge && typeof bridge.openLink === 'function') {
+              bridge.openLink(url)
+              return
+            }
+          } catch (e) {}
+          if (!window.open(url, '_blank', 'noopener,noreferrer')) window.location.href = url
+        })
+        .catch(function () {
+          showToast('', 'Ошибка сети')
+        })
+        .finally(function () {
+          if (btn) btn.disabled = false
         })
     }
 

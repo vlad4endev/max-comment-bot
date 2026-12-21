@@ -21,7 +21,13 @@ import {
   channelSettingsStore,
   parseManagerUrlInput,
 } from '../services/channelSettingsStore'
-import { channelAdminPermissionStore } from '../services/channelAdminPermissionStore'
+import { resolveChannelAdminAccess } from '../services/channelAdminAccess'
+import {
+  deleteChannelComment,
+  deleteChannelReply,
+} from '../services/channelCommentActions'
+import { channelUserBanStore } from '../services/channelUserBanStore'
+import { createChannelPanelLoginLink } from '../services/channelPanelAuth'
 import pLimit from 'p-limit'
 import { disabledAdminStore } from '../services/disabledAdminStore'
 import {
@@ -46,10 +52,8 @@ import {
 } from '../services/homeOverviewService'
 import { syncAdminCommentNotification } from '../services/notificationService'
 import { notifyAdminsAboutNewComment } from '../services/commentAdminNotify'
-import { syncTelegramAdminCommentNotification } from '../services/telegramAdminNotificationService'
 import { propagateChannelReply } from '../services/channelReplyService'
 import {
-  deleteMaxCommentInTelegram,
   syncEditedMaxCommentToTelegram,
   syncMaxCommentToTelegramThread,
 } from '../services/telegramThreadReplySync'
@@ -614,46 +618,6 @@ function isChannelAdminFromSnapshot(userId: number, channelChatId: number): bool
     }
   }
   return false
-}
-
-const MINIAPP_CHANNEL_OWNER_TTL_SEC = 300
-
-/** True when the user created (owns) the MAX channel. Snapshot first, live membership as fallback. */
-async function isUserOwnerOfChannel(bot: Bot, channelChatId: number, userId: number): Promise<boolean> {
-  const targetAbs = Math.abs(channelChatId)
-  const fromSnapshot = channelSubscriberSnapshotStore
-    .listMembersForUser(userId)
-    .find((m) => Math.abs(m.channel_chat_id) === targetAbs)
-  if (fromSnapshot?.is_owner) {
-    return true
-  }
-  return cacheGetOrCompute(`miniapp:channel-owner:${targetAbs}:${userId}`, MINIAPP_CHANNEL_OWNER_TTL_SEC, async () => {
-    try {
-      const { members } = await bot.api.getChatMembers(channelChatId, { user_ids: [userId] })
-      return members.find((m) => m.user_id === userId)?.is_owner === true
-    } catch {
-      return false
-    }
-  })
-}
-
-interface ChannelAdminAccess {
-  owner: boolean
-  canManageAdmins: boolean
-}
-
-/** Owner (or bot operator) manages admins freely; other admins need the right granted in the admin panel. */
-async function resolveChannelAdminAccess(
-  bot: Bot,
-  channelChatId: number,
-  userId: number,
-): Promise<ChannelAdminAccess> {
-  const owner =
-    userId === config.ownerUserId || (await isUserOwnerOfChannel(bot, channelChatId, userId))
-  return {
-    owner,
-    canManageAdmins: owner || channelAdminPermissionStore.canManageAdmins(channelChatId, userId),
-  }
 }
 
 async function isUserAdminOfChannel(
@@ -1420,6 +1384,43 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     subscriberStore.addSubscriber(userId)
     logger.info('subscriber registered', { userId, chatId, source })
     res.json({ ok: true })
+  })
+
+  /** One-time login link to the channel admin web cabinet; identity must come from signed initData. */
+  router.post('/channel-panel-link', async (req, res) => {
+    const verifiedUserId = resolveVerifiedMiniappUserId(req)
+    if (verifiedUserId === null) {
+      res.status(401).json({ error: 'Не удалось подтвердить личность. Откройте Mini App заново.' })
+      return
+    }
+    let maxUserId: number | null = verifiedUserId
+    if (isTelegramMiniappPlatform(req)) {
+      maxUserId = profilePairingForPlatformUser('telegram', verifiedUserId).max_user_id ?? null
+      if (maxUserId === null) {
+        res.status(409).json({
+          error: 'max_account_not_linked',
+          message: 'Веб-кабинет работает с каналами MAX. Свяжите аккаунт MAX в профиле и повторите.',
+        })
+        return
+      }
+    }
+    try {
+      const channels = await listChannelChatIdsWhereUserIsAdminCached(deps.bot, maxUserId)
+      if (channels.length === 0 && maxUserId !== config.ownerUserId) {
+        res.status(403).json({ error: 'Вы не администратор ни одного подключённого канала.' })
+        return
+      }
+      const link = createChannelPanelLoginLink(maxUserId)
+      if (!link) {
+        res.status(503).json({ error: 'Адрес веб-кабинета не настроен (MINI_APP_URL).' })
+        return
+      }
+      res.setHeader('Cache-Control', 'no-store')
+      res.json(link)
+    } catch (err: unknown) {
+      logger.error('POST /api/channel-panel-link failed', { err })
+      res.status(500).json({ error: 'internal error' })
+    }
   })
 
   router.get('/stats', async (req, res) => {
@@ -2918,6 +2919,13 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       res.status(404).json({ error: 'post not found' })
       return
     }
+    if (!isChannelAdmin && channelUserBanStore.isBanned(canonicalPostChatId, userId)) {
+      res.status(403).json({
+        error: 'banned',
+        message: 'Администратор канала ограничил вам возможность комментировать.',
+      })
+      return
+    }
     const postAsChannel = isChannelAdmin
     let saveUsername = username
     let avatarUrl = avatarFromClient
@@ -3211,44 +3219,16 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       return
     }
 
-    const removed = commentStore.deleteComment(input.commentId)
-    if (!removed) {
+    const result = await deleteChannelComment(deps.bot, {
+      commentId: input.commentId,
+      post: access.post,
+      chatId: input.chatId,
+    })
+    if (!result) {
       res.status(404).json({ error: 'comment not found' })
       return
     }
-
-    void deleteMaxCommentInTelegram(removed, access.post).catch((err: unknown) => {
-      logger.warn('adminDeleteComment: TG copy delete failed', { commentId: input.commentId, err })
-    })
-
-    try {
-      await syncTelegramAdminCommentNotification({
-        comment: removed,
-        postId: input.postId,
-        channelChatId: input.chatId,
-        messageMid: access.post.message_mid,
-        deleted: true,
-      })
-    } catch (err: unknown) {
-      logger.warn('adminDeleteComment: sync TG admin notification failed', {
-        commentId: input.commentId,
-        err,
-      })
-    }
-
-    const newCount = postStore.decrementCommentCount(input.postId)
-    res.json({ ok: true, comment_count: newCount })
-    if (newCount !== null) {
-      const updatedPost = postStore.getPost(input.postId)
-      if (updatedPost) {
-        void postStore.updateButtonCaption(deps.bot, updatedPost).catch((err: unknown) => {
-          logger.warn('adminDeleteComment: updateButtonCaption failed after response', {
-            postId: input.postId,
-            err,
-          })
-        })
-      }
-    }
+    res.json({ ok: true, comment_count: result.commentCount })
   }
 
   router.delete('/comment', async (req, res) => {
@@ -3366,18 +3346,14 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       return
     }
 
-    const updated = commentStore.deleteReply(input.commentId)
+    const updated = await deleteChannelReply(deps.bot, {
+      commentId: input.commentId,
+      postId: input.postId,
+      chatId: input.chatId,
+    })
     if (!updated) {
       res.status(404).json({ error: 'reply not found' })
       return
-    }
-    try {
-      await syncAdminCommentNotification(deps.bot, updated, input.postId, input.chatId)
-    } catch (err: unknown) {
-      logger.warn('DELETE /api/reply: sync admin notification failed', {
-        commentId: input.commentId,
-        err,
-      })
     }
     res.json(toWireComment(updated))
   }
