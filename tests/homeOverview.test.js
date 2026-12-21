@@ -8,6 +8,7 @@ const {
   listPendingBookings,
   channelActivityStatsBatch,
   resolveSinceIso,
+  resolveBookingWindow,
 } = require('../dist/services/homeOverviewService.js');
 
 const TODAY = '2026-03-10T00:00:00.000Z';
@@ -85,6 +86,61 @@ test('resolveSinceIso clamps the client-provided midnight', () => {
   assert.equal(resolveSinceIso('2020-01-01T00:00:00.000Z', now), '2026-03-09T00:00:00.000Z');
   assert.equal(resolveSinceIso('2030-01-01T00:00:00.000Z', now), now.toISOString());
   assert.equal(resolveSinceIso('garbage', now), '2026-03-09T12:00:00.000Z');
+});
+
+test('booking window runs from yesterday 20:00 to today 20:00', () => {
+  const now = new Date('2026-03-10T12:00:00.000Z');
+  assert.deepEqual(resolveBookingWindow('2026-03-10T00:00:00.000Z', undefined, now), {
+    sinceIso: '2026-03-09T20:00:00.000Z',
+    untilIso: '2026-03-10T20:00:00.000Z',
+  });
+  assert.deepEqual(
+    resolveBookingWindow('2026-03-09T21:00:00.000Z', '2026-03-10T17:00:00.000Z', now),
+    {
+      sinceIso: '2026-03-09T17:00:00.000Z',
+      untilIso: '2026-03-10T17:00:00.000Z',
+    },
+  );
+});
+
+test('booking window falls back to Europe/Moscow when the client sends no midnight', () => {
+  const now = new Date('2026-03-10T18:30:00.000Z');
+  assert.deepEqual(resolveBookingWindow(undefined, undefined, now), {
+    sinceIso: '2026-03-09T17:00:00.000Z',
+    untilIso: '2026-03-10T17:00:00.000Z',
+  });
+});
+
+test('bookings before 20:00 stay on that day, bookings from 20:00 wait until the next day', () => {
+  const db = makeDb();
+  const addPost = db.prepare('INSERT INTO posts (post_id, chat_id, text, photo_url) VALUES (?, ?, ?, ?)');
+  const add = db.prepare(
+    'INSERT INTO comments (comment_id, post_id, user_id, username, text, timestamp, data, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  );
+  addPost.run('p-eve', -100, 'Вечерний товар', null);
+  addPost.run('p-cut', -100, 'Ровно в 20', null);
+  addPost.run('p-late', -100, 'После закрытия', null);
+  addPost.run('p-prev', -100, 'Вчера после 20', null);
+  add.run('c-eve', 'p-eve', 31, 'Вечер', 'Беру', '2026-03-10T19:59:00.000Z', '{}', 'max');
+  add.run('c-cut', 'p-cut', 32, 'Ровно', 'Беру', '2026-03-10T20:00:00.000Z', '{}', 'max');
+  add.run('c-late', 'p-late', 33, 'Поздно', 'Беру', '2026-03-10T21:10:00.000Z', '{}', 'max');
+  add.run('c-prev', 'p-prev', 34, 'Вчера', 'Беру', '2026-03-09T21:00:00.000Z', '{}', 'max');
+
+  const today = listPendingBookings(
+    [-100],
+    '2026-03-09T20:00:00.000Z',
+    { sources: ['max'], untilIso: '2026-03-10T20:00:00.000Z' },
+    db,
+  ).map((b) => b.comment_id);
+  assert.deepEqual(today.sort(), ['c-eve', 'c-prev', 'c1'].sort());
+
+  const nextDay = listPendingBookings(
+    [-100],
+    '2026-03-10T20:00:00.000Z',
+    { sources: ['max'], untilIso: '2026-03-11T20:00:00.000Z' },
+    db,
+  ).map((b) => b.comment_id);
+  assert.deepEqual(nextDay.sort(), ['c-cut', 'c-late'].sort());
 });
 
 test('an admin of several channels sees only those channels, never others', () => {

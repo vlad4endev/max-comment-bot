@@ -1739,8 +1739,19 @@
         return d.toISOString()
       }
 
+      function bookingCutoffIso() {
+        var d = new Date()
+        d.setHours(20, 0, 0, 0)
+        return d.toISOString()
+      }
+
       function sinceQs() {
-        return '&since=' + encodeURIComponent(startOfTodayIso())
+        return (
+          '&since=' +
+          encodeURIComponent(startOfTodayIso()) +
+          '&until=' +
+          encodeURIComponent(bookingCutoffIso())
+        )
       }
 
       function setRolePill(role) {
@@ -1901,7 +1912,10 @@
       function bookingTimeLabel(iso) {
         var d = new Date(iso)
         if (isNaN(d.getTime())) return ''
-        return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+        var time = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+        var today = new Date()
+        today.setHours(0, 0, 0, 0)
+        return d.getTime() < today.getTime() ? 'вчера ' + time : time
       }
 
       function openPostLink(url) {
@@ -1980,8 +1994,8 @@
           var bySrc = payload.by_source
           subEl.textContent =
             bySrc && typeof bySrc.max === 'number' && typeof bySrc.telegram === 'number'
-              ? 'Сегодня: MAX — ' + bySrc.max + ' · Telegram — ' + bySrc.telegram
-              : 'Сегодня, из MAX и Telegram.'
+              ? 'До 20:00: MAX — ' + bySrc.max + ' · Telegram — ' + bySrc.telegram
+              : 'До 20:00 за сегодня, после 20:00 — на следующий день.'
         }
         if (!bookingsCache.length) {
           host.innerHTML =
