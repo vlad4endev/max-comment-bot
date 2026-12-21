@@ -62,6 +62,8 @@ export interface TelegramHomeOverview {
 export async function buildTelegramHomeOverview(
   telegramUserId: number,
   sinceIso: string,
+  bookingSinceIso: string = sinceIso,
+  bookingUntilIso?: string,
 ): Promise<TelegramHomeOverview> {
   const { channels } = await listTelegramMiniappChannelsForUser(telegramUserId)
   const tgIds = new Set(channels.map((c) => c.chat_id))
@@ -76,9 +78,10 @@ export async function buildTelegramHomeOverview(
     }
   }
 
-  const all = listPendingBookings([...maxToTg.keys()], sinceIso, {
+  const all = listPendingBookings([...maxToTg.keys()], bookingSinceIso, {
     tgChannelIds: tgIds,
     cacheTtlMs: PENDING_SNAPSHOT_TTL_MS,
+    untilIso: bookingUntilIso,
   }).map((b) => {
     if (b.tg_channel_id) return b
     const candidates = maxToTg.get(Math.abs(b.chat_id)) ?? []

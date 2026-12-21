@@ -48,6 +48,7 @@ import { buildClientCardActivity } from '../services/clientCardService'
 import {
   channelActivityStatsBatch,
   listPendingBookings,
+  resolveBookingWindow,
   resolveSinceIso,
 } from '../services/homeOverviewService'
 import { syncAdminCommentNotification } from '../services/notificationService'
@@ -1459,7 +1460,7 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     }
   })
 
-  /** Admin home: today's unanswered bookings from MAX and Telegram comments (VK is not counted). */
+  /** Admin home: unanswered bookings for the shop day (until 20:00 local; later bookings wait until the next day). */
   router.get('/pending-bookings', async (req, res) => {
     const claimedUserId = parsePositiveInt(req.query.user_id)
     if (!claimedUserId) {
@@ -1472,7 +1473,13 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     }
     if (isTelegramMiniappPlatform(req)) {
       try {
-        const overview = await buildTelegramHomeOverview(userId, resolveSinceIso(req.query.since))
+        const bookingWindow = resolveBookingWindow(req.query.since, req.query.until)
+        const overview = await buildTelegramHomeOverview(
+          userId,
+          bookingWindow.sinceIso,
+          bookingWindow.sinceIso,
+          bookingWindow.untilIso,
+        )
         res.setHeader('Cache-Control', 'private, no-store')
         res.json({
           supported: true,
@@ -1499,8 +1506,10 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     }
     try {
       const adminChannelIds = await listChannelChatIdsWhereUserIsAdminCached(deps.bot, userId)
-      const all = listPendingBookings(adminChannelIds, resolveSinceIso(req.query.since), {
+      const bookingWindow = resolveBookingWindow(req.query.since, req.query.until)
+      const all = listPendingBookings(adminChannelIds, bookingWindow.sinceIso, {
         cacheTtlMs: PENDING_SNAPSHOT_TTL_MS,
+        untilIso: bookingWindow.untilIso,
       })
       const items = all.slice(0, 100)
       const bySource = { max: 0, telegram: 0 }
@@ -1554,9 +1563,15 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       try {
         const payload = await listTelegramMiniappChannelsForUser(userId)
         const sinceIso = resolveSinceIso(req.query.since)
+        const bookingWindow = resolveBookingWindow(req.query.since, req.query.until)
         const live = req.query.live === '1' || req.query.live === 'true'
         const [overview, metaList] = await Promise.all([
-          buildTelegramHomeOverview(userId, sinceIso).catch((err: unknown) => {
+          buildTelegramHomeOverview(
+            userId,
+            sinceIso,
+            bookingWindow.sinceIso,
+            bookingWindow.untilIso,
+          ).catch((err: unknown) => {
             logger.warn('GET /api/channels (telegram): overview failed', { err })
             return null
           }),
@@ -1585,8 +1600,12 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       const adminChannelIds = await listChannelChatIdsWhereUserIsAdminCached(deps.bot, userId)
       const live = req.query.live === '1' || req.query.live === 'true'
       const sinceIso = resolveSinceIso(req.query.since)
+      const bookingWindow = resolveBookingWindow(req.query.since, req.query.until)
       const pendingByChat = new Map<number, number>()
-      for (const b of listPendingBookings(adminChannelIds, sinceIso, { cacheTtlMs: PENDING_SNAPSHOT_TTL_MS })) {
+      for (const b of listPendingBookings(adminChannelIds, bookingWindow.sinceIso, {
+        cacheTtlMs: PENDING_SNAPSHOT_TTL_MS,
+        untilIso: bookingWindow.untilIso,
+      })) {
         const key = Math.abs(b.chat_id)
         pendingByChat.set(key, (pendingByChat.get(key) ?? 0) + 1)
       }
