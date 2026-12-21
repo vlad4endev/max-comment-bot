@@ -27,6 +27,7 @@ export interface DashboardChannelRow {
   comments_in_period: number
   unique_commenters: number
   replied_count: number
+  unanswered_count: number
   reply_rate: number
   engagement_rate: number
   notify_links: number
@@ -57,6 +58,8 @@ export interface DashboardPayload {
     comments: number
     posts_in_period: number
     comments_in_period: number
+    unanswered_comments: number
+    unanswered_in_period: number
     admin_replies_in_period: number
     subscribers_in_period: number
     unique_commenters_in_period: number
@@ -198,6 +201,8 @@ export function buildDashboardAnalytics(periodDays: DashboardPeriodDays): Dashbo
       ) || 0
     : totalComments
   const adminRepliesInPeriod = countRepliesAll(db, cutoff)
+  const unansweredComments = countUnanswered(db, null)
+  const unansweredInPeriod = countUnanswered(db, cutoff)
   const subscribersInPeriod = cutoff
     ? Number(
         (db.prepare('SELECT COUNT(*) AS n FROM subscribers WHERE created_at >= ?').get(cutoff) as { n: number })
@@ -295,6 +300,7 @@ export function buildDashboardAnalytics(periodDays: DashboardPeriodDays): Dashbo
       comments_in_period: stats.comments_in_period,
       unique_commenters: stats.unique_commenters,
       replied_count: stats.replied_count,
+      unanswered_count: stats.unanswered_count,
       reply_rate: clampPct(replyRateCh),
       engagement_rate: Math.round(engagement * 100) / 100,
       notify_links: notifyByChat.get(ch.chat_id) ?? 0,
@@ -323,6 +329,8 @@ export function buildDashboardAnalytics(periodDays: DashboardPeriodDays): Dashbo
       comments: totalComments,
       posts_in_period: postsInPeriod,
       comments_in_period: commentsInPeriod,
+      unanswered_comments: unansweredComments,
+      unanswered_in_period: unansweredInPeriod,
       admin_replies_in_period: adminRepliesInPeriod,
       subscribers_in_period: subscribersInPeriod,
       unique_commenters_in_period: uniqueCommentersInPeriod || 0,
@@ -338,6 +346,34 @@ export function buildDashboardAnalytics(periodDays: DashboardPeriodDays): Dashbo
     timeseries,
     channels: channelRows,
   }
+}
+
+/** Лёгкие счётчики для бейджей меню админки (без тяжёлых JOIN дашборда). */
+export function buildAdminNavCounts(): { unanswered_comments: number; channels_pending: number } {
+  let channelsPending = 0
+  for (const ch of channelRegistry.getAllChannels()) {
+    if (ch.type === 'channel' && stateManager.isChannelPendingAdminRights(ch.chat_id)) {
+      channelsPending += 1
+    }
+  }
+  return { unanswered_comments: countUnanswered(getDb(), null), channels_pending: channelsPending }
+}
+
+function countUnanswered(db: ReturnType<typeof getDb>, cutoff: string | null): number {
+  if (!cutoff) {
+    return (
+      db
+        .prepare(`SELECT COUNT(*) AS n FROM comments WHERE reply IS NULL OR TRIM(reply) = ''`)
+        .get() as { n: number }
+    ).n
+  }
+  return (
+    db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM comments WHERE timestamp >= ? AND (reply IS NULL OR TRIM(reply) = '')`,
+      )
+      .get(cutoff) as { n: number }
+  ).n
 }
 
 function countRepliesAll(db: ReturnType<typeof getDb>, cutoff: string | null): number {
@@ -363,6 +399,7 @@ function queryChannelStats(
   comments_in_period: number
   unique_commenters: number
   replied_count: number
+  unanswered_count: number
   last_activity_at: string | null
 } {
   const base = db
@@ -371,15 +408,17 @@ function queryChannelStats(
         (SELECT COUNT(*) FROM posts WHERE chat_id = ?) AS post_count,
         (SELECT COUNT(*) FROM comments c INNER JOIN posts p ON p.post_id = c.post_id WHERE p.chat_id = ?) AS comment_count,
         (SELECT COUNT(DISTINCT c.user_id) FROM comments c INNER JOIN posts p ON p.post_id = c.post_id WHERE p.chat_id = ?) AS unique_commenters,
-        (SELECT COUNT(*) FROM comments c INNER JOIN posts p ON p.post_id = c.post_id WHERE p.chat_id = ? AND c.reply IS NOT NULL) AS replied_count,
+        (SELECT COUNT(*) FROM comments c INNER JOIN posts p ON p.post_id = c.post_id WHERE p.chat_id = ? AND c.reply IS NOT NULL AND TRIM(c.reply) != '') AS replied_count,
+        (SELECT COUNT(*) FROM comments c INNER JOIN posts p ON p.post_id = c.post_id WHERE p.chat_id = ? AND (c.reply IS NULL OR TRIM(c.reply) = '')) AS unanswered_count,
         (SELECT MAX(c.timestamp) FROM comments c INNER JOIN posts p ON p.post_id = c.post_id WHERE p.chat_id = ?) AS last_comment,
         (SELECT MAX(timestamp) FROM posts WHERE chat_id = ?) AS last_post`,
     )
-    .get(chatId, chatId, chatId, chatId, chatId, chatId) as {
+    .get(chatId, chatId, chatId, chatId, chatId, chatId, chatId) as {
     post_count: number
     comment_count: number
     unique_commenters: number
     replied_count: number
+    unanswered_count: number
     last_comment: string | null
     last_post: string | null
   }
@@ -417,6 +456,7 @@ function queryChannelStats(
     comments_in_period: Number(commentsInPeriod) || 0,
     unique_commenters: Number(base.unique_commenters) || 0,
     replied_count: Number(base.replied_count) || 0,
+    unanswered_count: Number(base.unanswered_count) || 0,
     last_activity_at: lastActivity,
   }
 }

@@ -17,7 +17,6 @@ import {
 import {
   fullyDisconnectRegisteredChannel,
   maybePruneRegisteredChannelsNotAccessibleByBot,
-  resolveRegisteredChannelAccess,
 } from '../services/channelFullDisconnect'
 import { getRecentAdminActivity } from '../services/adminActivityStore'
 import { adminRuntimeSettingsStore } from '../services/adminRuntimeSettingsStore'
@@ -47,7 +46,9 @@ import {
 } from '../services/commentDeadLetterStore'
 import { ackUserIncident, countOpenUserIncidents, listOpenUserIncidents } from '../services/userIncidentStore'
 import { getUserVisibleReady } from '../services/userVisibleHealth'
-import { postStore } from '../services/postStore'
+import { isPostCommentsClosedInMax, postStore } from '../services/postStore'
+import { commentsClosedInMaxMessage } from '../services/commentsBookingService'
+import { propagateChannelReply } from '../services/channelReplyService'
 import { stateManager } from '../services/stateManager'
 import { subscriberStore } from '../services/subscriberStore'
 import { channelSubscriberSnapshotStore } from '../services/channelSubscriberSnapshotStore'
@@ -85,7 +86,11 @@ import {
   listForwardQueueJobViews,
 } from '../services/tgChainForwardQueue'
 import { createTelegramProxyRouter } from './telegramProxyRoutes'
-import { buildDashboardAnalytics, parseDashboardPeriodDays } from '../services/analyticsService'
+import {
+  buildAdminNavCounts,
+  buildDashboardAnalytics,
+  parseDashboardPeriodDays,
+} from '../services/analyticsService'
 import { integrationsStore } from '../services/integrationsStore'
 import { parseAdminLogLine, formatAdminLogExtra, type AdminLogEntry, type AdminLogLevel } from '../utils/adminLogFormat'
 import { resolveTgChainChannelFields, repairStaleTgChainBotTokens } from '../services/tgChainChannelRef'
@@ -96,7 +101,6 @@ import { handleDeletedPost } from '../services/tgPostDeletionWatcher'
 import {
   describeTelegramTokenSources,
   getTelegramHealthSnapshot,
-  isTelegramTokenAuthorized,
   probeTelegramBotApi,
 } from '../services/telegramHealthService'
 import { resolveTelegramAntispamBotToken } from '../services/resolveTelegramAntispamBotToken'
@@ -357,6 +361,136 @@ function parseCommentSyncMatchMode(value: unknown): CommentSyncMatchMode | undef
   return normalizeCommentSyncMatchMode(value)
 }
 
+const CHANNEL_CHAT_META_TTL_MS = 5 * 60_000
+const BOT_STATUS_TTL_MS = 45_000
+
+type ChannelChatMeta = {
+  at: number
+  subscribers: number | null
+  avatar_url: string | null
+}
+
+const channelChatMetaCache = new Map<number, ChannelChatMeta>()
+const channelChatMetaInflight = new Map<number, Promise<void>>()
+let botStatusCache: { at: number; body: unknown } | null = null
+
+function scheduleChannelPrune(): void {
+  void maybePruneRegisteredChannelsNotAccessibleByBot(depsBotForAdmin()).catch((err: unknown) => {
+    logger.warn('admin: background channel prune failed', { err })
+  })
+}
+
+/** Заполняется при регистрации маршрутов: prune нужен bot из deps. */
+let adminBotRef: Bot | null = null
+
+function depsBotForAdmin(): Bot {
+  if (!adminBotRef) {
+    throw new Error('admin bot is not ready')
+  }
+  return adminBotRef
+}
+
+function readChannelChatMeta(chatId: number): ChannelChatMeta | null {
+  return channelChatMetaCache.get(chatId) ?? null
+}
+
+function channelChatMetaIsFresh(meta: ChannelChatMeta | null): boolean {
+  return meta !== null && Date.now() - meta.at < CHANNEL_CHAT_META_TTL_MS
+}
+
+function warmChannelChatMeta(chatId: number): Promise<void> {
+  const inflight = channelChatMetaInflight.get(chatId)
+  if (inflight) {
+    return inflight
+  }
+  if (!adminBotRef) {
+    return Promise.resolve()
+  }
+  const cached = channelChatMetaCache.get(chatId)
+  if (cached && Date.now() - cached.at < CHANNEL_CHAT_META_TTL_MS) {
+    return Promise.resolve()
+  }
+  const bot = adminBotRef
+  const task = bot.api
+    .getChat(chatId)
+    .then((chat) => {
+      const raw = (chat as { participants_count?: unknown }).participants_count
+      channelChatMetaCache.set(chatId, {
+        at: Date.now(),
+        subscribers:
+          typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : null,
+        avatar_url: extractChatAvatarUrl(chat),
+      })
+    })
+    .catch((err: unknown) => {
+      logger.warn('admin: channel chat meta refresh failed', { chatId, err })
+      if (!channelChatMetaCache.has(chatId)) {
+        channelChatMetaCache.set(chatId, {
+          at: Date.now(),
+          subscribers: null,
+          avatar_url: null,
+        })
+      }
+    })
+    .finally(() => {
+      channelChatMetaInflight.delete(chatId)
+    })
+  channelChatMetaInflight.set(chatId, task)
+  return task
+}
+
+async function readOrRefreshChannelChatMeta(
+  chatId: number,
+  waitMs: number,
+): Promise<ChannelChatMeta | null> {
+  const current = readChannelChatMeta(chatId)
+  if (channelChatMetaIsFresh(current)) {
+    return current
+  }
+  const pending = warmChannelChatMeta(chatId)
+  if (waitMs <= 0) {
+    return current
+  }
+  await Promise.race([
+    pending,
+    new Promise<void>((resolve) => {
+      setTimeout(resolve, waitMs)
+    }),
+  ])
+  return readChannelChatMeta(chatId)
+}
+
+function unansweredCommentsByChatId(): Map<number, number> {
+  const rows = getDb()
+    .prepare(
+      `SELECT p.chat_id AS chat_id, COUNT(*) AS n
+       FROM comments c
+       INNER JOIN posts p ON p.post_id = c.post_id
+       WHERE c.reply IS NULL OR TRIM(c.reply) = ''
+       GROUP BY p.chat_id`,
+    )
+    .all() as Array<{ chat_id: number; n: number }>
+  const out = new Map<number, number>()
+  for (const row of rows) {
+    out.set(row.chat_id, Number(row.n) || 0)
+  }
+  return out
+}
+
+function readBotStatusCache(): unknown | null {
+  if (!botStatusCache) {
+    return null
+  }
+  if (Date.now() - botStatusCache.at > BOT_STATUS_TTL_MS) {
+    return null
+  }
+  return botStatusCache.body
+}
+
+function writeBotStatusCache(body: unknown): void {
+  botStatusCache = { at: Date.now(), body }
+}
+
 function extractChatAvatarUrl(chat: { icon?: { url?: unknown } | null | undefined }): string | null {
   const icon = chat.icon
   const iconRaw = icon && typeof icon === 'object' ? icon.url : undefined
@@ -467,7 +601,53 @@ async function resolveAvatarFromMax(
   return null
 }
 
+async function lookupUserProfileFromMax(
+  bot: Bot,
+  userId: number,
+  channelChatIds: number[],
+): Promise<{ name: string | null; avatarUrl: string | null }> {
+  let name: string | null = null
+  let avatarUrl: string | null = null
+  const ordered = [...new Set(channelChatIds)].slice(0, 3)
+  for (const chatId of ordered) {
+    try {
+      const { members } = await bot.api.getChatMembers(chatId, { user_ids: [userId] })
+      const member = members[0]
+      const memberName = member?.name?.trim()
+      if (!name && memberName) {
+        name = memberName
+      }
+      if (!avatarUrl) {
+        avatarUrl = extractMemberAvatarUrl(member)
+      }
+      if (name && avatarUrl) {
+        return { name, avatarUrl }
+      }
+    } catch (err: unknown) {
+      logger.debug('admin /users/:userId profile lookup failed', { chatId, userId, err })
+    }
+  }
+  const priv = stateManager.getUserPrivateChatId(userId)
+  if (priv !== undefined && (!name || !avatarUrl)) {
+    try {
+      const { members } = await bot.api.getChatMembers(priv, { user_ids: [userId] })
+      const member = members[0]
+      const memberName = member?.name?.trim()
+      if (!name && memberName) {
+        name = memberName
+      }
+      if (!avatarUrl) {
+        avatarUrl = extractMemberAvatarUrl(member)
+      }
+    } catch (err: unknown) {
+      logger.debug('admin /users/:userId private profile lookup failed', { priv, userId, err })
+    }
+  }
+  return { name, avatarUrl }
+}
+
 export function createAdminRouter(deps: AdminRouterDeps): express.Router {
+  adminBotRef = deps.bot
   const router = express.Router()
   router.use(express.json({ limit: '256kb' }))
 
@@ -607,7 +787,13 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
   secured.get('/dashboard', (req, res) => {
     const periodDays = parseDashboardPeriodDays(req.query.days)
     const payload = buildDashboardAnalytics(periodDays)
-    res.json(payload)
+    res.json({
+      ...payload,
+      totals: {
+        ...payload.totals,
+        restricted_users: disabledAdminStore.getAllDisabledUserIds().length,
+      },
+    })
   })
 
   secured.get('/dashboard-telegram', async (_req, res) => {
@@ -655,47 +841,41 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
       })
       return
     }
-    await maybePruneRegisteredChannelsNotAccessibleByBot(deps.bot)
+    // Список собирается из локальных данных: живой MAX API не должен держать страницу.
+    scheduleChannelPrune()
     const snapshot = [...channelRegistry.getAllChannels()].filter((c) => c.type === 'channel')
-    const limit = pLimit(4)
-    const rows = await Promise.all(
-      snapshot.map((c) =>
-        limit(async () => {
-          if (channelRegistry.getChannel(c.chat_id) === null) {
-            return null
-          }
-          const pending = stateManager.isChannelPendingAdminRights(c.chat_id)
-          let subscribers: number | null = null
-          let avatar_url: string | null = null
-          try {
-            const chat = await deps.bot.api.getChat(c.chat_id)
-            avatar_url = extractChatAvatarUrl(chat)
-            const raw = (chat as { participants_count?: unknown }).participants_count
-            if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
-              subscribers = raw
-            }
-          } catch (err: unknown) {
-            logger.warn('admin GET /channels: getChat failed', { chatId: c.chat_id, err })
-            return null
-          }
-          return {
-            chat_id: c.chat_id,
-            title: c.title,
-            type: c.type,
-            subscribers,
-            post_count: postStore.countPostsByChatId(c.chat_id),
-            comment_count: commentStore.countCommentsByChatId(c.chat_id),
-            date_added: c.date_added,
-            status: pending ? ('pending' as const) : ('active' as const),
-            avatar_url,
-          }
-        }),
-      ),
-    )
-    res.json({ channels: rows.filter((row): row is NonNullable<typeof row> => row !== null) })
+    const unanswered = unansweredCommentsByChatId()
+    const rows = snapshot.map((c) => {
+      const pending = stateManager.isChannelPendingAdminRights(c.chat_id)
+      const meta = readChannelChatMeta(c.chat_id)
+      if (!channelChatMetaIsFresh(meta)) {
+        warmChannelChatMeta(c.chat_id)
+      }
+      return {
+        chat_id: c.chat_id,
+        title: c.title,
+        type: c.type,
+        subscribers: meta?.subscribers ?? null,
+        post_count: postStore.countPostsByChatId(c.chat_id),
+        comment_count: commentStore.countCommentsByChatId(c.chat_id),
+        unanswered_count: unanswered.get(c.chat_id) ?? 0,
+        date_added: c.date_added,
+        status: pending ? ('pending' as const) : ('active' as const),
+        avatar_url: meta?.avatar_url ?? null,
+      }
+    })
+    res.json({
+      channels: rows,
+      meta_pending: snapshot.some((c) => !channelChatMetaIsFresh(readChannelChatMeta(c.chat_id))),
+    })
   })
 
   secured.get('/bot-status', async (_req, res) => {
+    const cachedStatus = readBotStatusCache()
+    if (cachedStatus) {
+      res.json(cachedStatus)
+      return
+    }
     await integrationsStore.load()
     const tgInteg = integrationsStore.getTelegramIntegration()
     const vkInteg = integrationsStore
@@ -703,29 +883,28 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
       .find((i) => i.platform === 'vk' && i.status === 'connected')
     const tgToken = (tgInteg?.token?.trim() || getTelegramToken()).trim()
     const tokenSources = describeTelegramTokenSources()
-    const tgHealth = tgToken ? await probeTelegramBotApi(tgToken) : getTelegramHealthSnapshot()
+    const snapshot = getTelegramHealthSnapshot()
+    const snapshotAgeMs = Date.now() - (Date.parse(snapshot.checked_at) || 0)
+    const tgHealth =
+      tgToken && snapshotAgeMs > 90_000 ? await probeTelegramBotApi(tgToken) : snapshot
     const tgChains = await listTgChains()
-    const chainTokenChecks = await Promise.all(
-      tgChains.map(async (chain) => {
-        const chainToken = chain.bot_token?.trim() || tgToken
-        const preview =
-          chainToken.length > 4 ? `••••${chainToken.slice(-4)}` : chainToken ? '••••' : ''
-        const usesOwnToken = Boolean(chain.bot_token?.trim()) && chain.bot_token?.trim() !== tgToken
-        const apiOk = chainToken ? await isTelegramTokenAuthorized(chainToken) : false
-        return {
-          chain_id: chain.id,
-          name: chain.tg_username?.trim() || chain.tg_channel_id?.trim() || chain.id,
-          token_preview: preview,
-          uses_own_token: usesOwnToken,
-          api_ok: apiOk,
-        }
-      }),
-    )
+    const chainTokenChecks = tgChains.map((chain) => {
+      const chainToken = chain.bot_token?.trim() || tgToken
+      const preview =
+        chainToken.length > 4 ? `••••${chainToken.slice(-4)}` : chainToken ? '••••' : ''
+      const usesOwnToken = Boolean(chain.bot_token?.trim()) && chain.bot_token?.trim() !== tgToken
+      return {
+        chain_id: chain.id,
+        name: chain.tg_username?.trim() || chain.tg_channel_id?.trim() || chain.id,
+        token_preview: preview,
+        uses_own_token: usesOwnToken,
+        api_ok: usesOwnToken ? null : tgHealth.api_ok,
+      }
+    })
     const readerToken = (process.env.TG_READER_BOT_TOKEN || '').trim()
-    const readerHealth = readerToken ? await probeTelegramBotApi(readerToken) : null
     const vkChains = await listVkChains()
     const tgLinked = normalizeTelegramLinkedChatsForApi(tgInteg?.linkedChats)
-    res.json({
+    const statusBody = {
       active: true,
       label: 'MAX бот активен',
       platforms: {
@@ -747,7 +926,7 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
           channels_admin: tgLinked.filter((c) => c.botIsAdmin === true).length,
           token_sources: tokenSources,
           chain_tokens: chainTokenChecks,
-          reader_api_ok: readerHealth?.api_ok ?? null,
+          reader_api_ok: readerToken ? null : tgHealth.api_ok,
           reader_token_preview: tokenSources.reader_token_preview,
         },
         vk: {
@@ -758,7 +937,9 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
       },
       mtproto_ready: isMtprotoSessionReady(),
       telegram_health_checked_at: tgHealth.checked_at,
-    })
+    }
+    writeBotStatusCache(statusBody)
+    res.json(statusBody)
   })
 
   secured.get('/activity', (req, res) => {
@@ -795,7 +976,7 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
   })
 
   secured.get('/users', async (_req, res) => {
-    await maybePruneRegisteredChannelsNotAccessibleByBot(deps.bot)
+    scheduleChannelPrune()
     const ownerId = config.ownerUserId
     const commentStatsByUser = commentStore.aggregateUserCommentStats()
     const snapshotMembers = channelSubscriberSnapshotStore.listAllMembers()
@@ -964,10 +1145,9 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
       return
     }
 
-    await maybePruneRegisteredChannelsNotAccessibleByBot(deps.bot)
+    scheduleChannelPrune()
     const ownerId = config.ownerUserId
     const links = channelNotifyLinkStore.getAllLinks().filter((link) => link.user_id === userId)
-    const channelsWithAdminRole = channelRegistry.getAllChannels().filter((channel) => channel.type === 'channel')
     const commentsRaw = commentStore.listCommentsByUserId(userId)
 
     const channelLinksById = new Map<number, { title: string | null; relations: Set<string> }>()
@@ -986,19 +1166,12 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
       const title = channelRegistry.getChannel(link.channel_chat_id)?.title ?? null
       addChannelRelation(link.channel_chat_id, title, REL_COMMENT_NOTIFY)
     }
-    for (const member of channelSubscriberSnapshotStore.listMembersForUser(userId)) {
+    const snapshotMembers = channelSubscriberSnapshotStore.listMembersForUser(userId)
+    for (const member of snapshotMembers) {
       const title = channelRegistry.getChannel(member.channel_chat_id)?.title ?? null
       addChannelRelation(member.channel_chat_id, title, REL_CHANNEL_SUBSCRIBER)
-    }
-    for (const ch of channelsWithAdminRole) {
-      try {
-        const { members } = await deps.bot.api.getChatMembers(ch.chat_id, { user_ids: [userId] })
-        const m = members[0]
-        if (m && !m.is_bot && (m.is_admin || m.is_owner)) {
-          addChannelRelation(ch.chat_id, ch.title, REL_CHANNEL_ADMIN)
-        }
-      } catch (err: unknown) {
-        logger.debug('admin /users/:userId getChatMembers failed', { chatId: ch.chat_id, userId, err })
+      if (member.is_admin || member.is_owner) {
+        addChannelRelation(member.channel_chat_id, title, REL_CHANNEL_ADMIN)
       }
     }
 
@@ -1018,15 +1191,26 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
     }
 
     const channelIds = [...channelLinksById.keys()].sort((a, b) => a - b)
+    const snapshotProfile = snapshotMembers.find((member) => member.name?.trim() || member.avatar_url?.trim())
     const avatarFromComment = commentsRaw.find((c) => c.avatar_url?.trim())?.avatar_url?.trim() ?? null
-    let name = commentsRaw.find((c) => c.username.trim())?.username.trim() ?? null
-    const fromMaxName = await resolveDisplayNameFromMax(deps.bot, userId, channelIds)
-    if (fromMaxName) {
-      name = fromMaxName
-    }
-    let avatarUrl = avatarFromComment
-    if (!avatarUrl) {
-      avatarUrl = await resolveAvatarFromMax(deps.bot, userId, channelIds)
+    let name =
+      commentsRaw.find((c) => c.username.trim())?.username.trim() ??
+      snapshotProfile?.name?.trim() ??
+      null
+    let avatarUrl = avatarFromComment ?? snapshotProfile?.avatar_url?.trim() ?? null
+    if (!name || !avatarUrl) {
+      const lookedUp = await Promise.race([
+        lookupUserProfileFromMax(deps.bot, userId, channelIds),
+        new Promise<{ name: string | null; avatarUrl: string | null }>((resolve) => {
+          setTimeout(() => resolve({ name: null, avatarUrl: null }), 2500)
+        }),
+      ])
+      if (!name && lookedUp.name) {
+        name = lookedUp.name
+      }
+      if (!avatarUrl && lookedUp.avatarUrl) {
+        avatarUrl = lookedUp.avatarUrl
+      }
     }
 
     let registeredAt: string | null = null
@@ -1137,23 +1321,30 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
     const limitRaw =
       typeof req.query.limit === 'string' ? Number.parseInt(req.query.limit, 10) : 100
     const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? limitRaw : 100
-    const rows = commentStore.listCommentsForChannelAdminPage(chatId, { limit, q })
-    const totalInChannel = commentStore.countCommentsByChatId(chatId)
+    const status =
+      req.query.status === 'answered' || req.query.status === 'pending' ? req.query.status : undefined
+    const rows = commentStore.listCommentsForChannelAdminPage(chatId, { limit, q, status })
+    const counts = commentStore.countCommentsByStatusForChatId(chatId)
+    const totalForFilter =
+      status === 'answered' ? counts.answered : status === 'pending' ? counts.pending : counts.total
     const wired = rows.map(({ comment: c, post_preview }) => ({
       comment_id: c.comment_id,
       post_id: c.post_id,
       post_preview,
       user_id: c.user_id,
       username: c.username,
+      avatar_url: c.avatar_url ?? null,
       text: c.text,
       reply: c.reply,
       timestamp: c.timestamp,
+      ...(c.source === 'telegram' || c.source === 'vk' ? { source: c.source } : {}),
     }))
     res.json({
       comments: wired,
-      total_in_channel: totalInChannel,
+      total_in_channel: counts.total,
+      counts,
       returned: wired.length,
-      truncated: totalInChannel > wired.length,
+      truncated: !q && totalForFilter > wired.length,
     })
   })
 
@@ -1179,6 +1370,58 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
       }
     }
     res.json({ ok: true })
+  })
+
+  secured.post('/comments/reply', async (req, res) => {
+    const body = req.body
+    const id = isRecord(body) ? parseNonEmptyString(body.comment_id) : null
+    const rawText = isRecord(body) && typeof body.text === 'string' ? body.text.trim() : ''
+    if (!id || rawText === '') {
+      res.status(400).json({ error: 'Укажите комментарий и текст ответа' })
+      return
+    }
+    if (rawText.length > 4000) {
+      res.status(400).json({ error: 'Ответ длиннее 4000 символов' })
+      return
+    }
+    let text = rawText
+    try {
+      text = rawText.normalize('NFKC')
+    } catch {
+      /* keep raw */
+    }
+    const existing = commentStore.getComment(id)
+    const post = existing ? postStore.getPost(existing.post_id) : undefined
+    if (!existing || !post) {
+      res.status(404).json({ error: 'Комментарий не найден' })
+      return
+    }
+    if (isPostCommentsClosedInMax(post)) {
+      res.status(403).json({ error: commentsClosedInMaxMessage(post.comments_booked_by) })
+      return
+    }
+    const channelTitle = channelRegistry.getChannel(post.chat_id)?.title?.trim() || 'Канал'
+    const updated = commentStore.addReply(id, text, channelTitle, [], 'администратор')
+    if (!updated) {
+      res.status(404).json({ error: 'Комментарий не найден' })
+      return
+    }
+    res.json({ ok: true, reply: updated.reply ?? null })
+    await propagateChannelReply(deps.bot, {
+      comment: updated,
+      post,
+      channelChatId: post.chat_id,
+      replyText: text,
+      replyPhotoUrls: [],
+      logContext: 'POST /api/admin/comments/reply',
+    })
+  })
+
+  secured.get('/nav-counts', (_req, res) => {
+    res.json({
+      ...buildAdminNavCounts(),
+      restricted_users: disabledAdminStore.getAllDisabledUserIds().length,
+    })
   })
 
   secured.get('/db-stats', (_req, res) => {
@@ -1421,17 +1664,8 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
       res.status(404).json({ error: 'channel not found' })
       return
     }
-    const access = await resolveRegisteredChannelAccess(deps.bot, chatId)
-    if (access === 'chat_unreachable') {
-      await fullyDisconnectRegisteredChannel(deps.bot, chatId, 'registry_stale_removed')
-      res.status(404).json({ error: 'channel not found' })
-      return
-    }
-    if (access === 'bot_not_in_chat') {
-      await fullyDisconnectRegisteredChannel(deps.bot, chatId, 'removed_from_chat')
-      res.status(404).json({ error: 'channel not found' })
-      return
-    }
+    scheduleChannelPrune()
+    const pending = stateManager.isChannelPendingAdminRights(chatId)
     const comments = commentStore.listCommentsForChannelChatId(chatId, 8).map((c) => {
       const post = postStore.getPost(c.post_id)
       const answered = Boolean(c.reply?.text)
@@ -1463,28 +1697,20 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
     })
     const extras = await getChannelExtras(chatId)
     const chains = (await listTgChains()).filter((c) => c.max_chat_id === chatId)
-    let subscribers: number | null = null
-    let avatar_url: string | null = null
-    try {
-      const chat = await deps.bot.api.getChat(chatId)
-      avatar_url = extractChatAvatarUrl(chat)
-      const raw = (chat as { participants_count?: unknown }).participants_count
-      if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
-        subscribers = raw
-      }
-    } catch {
-      /* ignore */
-    }
+    const meta = await readOrRefreshChannelChatMeta(chatId, 1500)
+    const unanswered = unansweredCommentsByChatId().get(chatId) ?? 0
     res.json({
       channel: {
         chat_id: chatId,
         title: ch.title,
-        status: access === 'ok' ? 'active' : 'pending',
-        subscribers,
+        status: pending ? 'pending' : 'active',
+        subscribers: meta?.subscribers ?? null,
         post_count: postStore.countPostsByChatId(chatId),
         comment_count: commentStore.countCommentsByChatId(chatId),
+        unanswered_count: unanswered,
         date_added: ch.date_added,
-        avatar_url,
+        avatar_url: meta?.avatar_url ?? null,
+        meta_pending: !channelChatMetaIsFresh(meta),
       },
       recent_comments: comments,
       settings: extras,
