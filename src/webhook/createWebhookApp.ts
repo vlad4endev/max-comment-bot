@@ -17,6 +17,7 @@ import {
 } from '../api/integrationsRoutes'
 import { createCommentApiRouter } from '../api/routes'
 import { isAdminPanelSessionValid } from '../middleware/adminAuth'
+import { withAdminAssetHashes } from '../utils/adminAssetVersions'
 import { logger } from '../utils/logger'
 import { enqueueUpdate } from '../utils/updateQueue'
 import { dispatchBotUpdate } from './dispatchUpdate'
@@ -228,47 +229,53 @@ export function createHttpApp(options: HttpAppOptions): express.Express {
     res.redirect(302, '/admin/assets/favicon.svg')
   })
 
-  const sendAdminLogin = (_req: express.Request, res: express.Response): void => {
+  const sendAdminHtml = (res: express.Response, fileName: string, route: string): void => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
-    res.sendFile(join(adminPanelRoot, 'login.html'), (err) => {
-      if (err) {
-        logSendFileFailure('/admin/login', err)
-        if (!res.headersSent) {
-          res.status(500).end()
-        }
+    try {
+      const html = readFileSync(join(adminPanelRoot, fileName), 'utf8')
+      res.type('html').send(withAdminAssetHashes(html, join(adminPanelRoot, 'assets')))
+    } catch (err: unknown) {
+      logSendFileFailure(route, err)
+      if (!res.headersSent) {
+        res.status(500).end()
       }
-    })
+    }
+  }
+
+  const sendAdminLogin = (_req: express.Request, res: express.Response): void => {
+    sendAdminHtml(res, 'login.html', '/admin/login')
   }
   app.get('/admin/login', sendAdminLogin)
   app.get('/admin/login/', sendAdminLogin)
 
   app.use(
     '/admin/assets',
+    (req, res, next) => {
+      // admin.html (no-store) ссылается на ассеты с ?v=…: смена версии = новый URL.
+      res.locals.adminAssetVersioned = typeof req.query.v === 'string' && req.query.v.trim() !== ''
+      next()
+    },
     express.static(join(adminPanelRoot, 'assets'), {
       etag: true,
       lastModified: true,
       setHeaders(res, filePath) {
-        if (filePath.endsWith('.js') || filePath.endsWith('.css')) {
-          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
+        const versioned = (res as unknown as express.Response).locals?.adminAssetVersioned === true
+        if (versioned || filePath.endsWith('.woff2')) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+        } else if (filePath.endsWith('.js') || filePath.endsWith('.css')) {
+          res.setHeader('Cache-Control', 'no-cache')
         }
       },
     }),
   )
 
   const sendAdminIndex = (req: express.Request, res: express.Response): void => {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
     if (!isAdminPanelSessionValid(req)) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
       res.redirect(302, '/admin/login')
       return
     }
-    res.sendFile(join(adminPanelRoot, 'admin.html'), (err) => {
-      if (err) {
-        logSendFileFailure('/admin', err)
-        if (!res.headersSent) {
-          res.status(500).end()
-        }
-      }
-    })
+    sendAdminHtml(res, 'admin.html', '/admin')
   }
   app.get('/admin', sendAdminIndex)
   app.get('/admin/', sendAdminIndex)
