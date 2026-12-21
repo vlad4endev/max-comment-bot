@@ -1315,23 +1315,30 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
     const limitRaw =
       typeof req.query.limit === 'string' ? Number.parseInt(req.query.limit, 10) : 100
     const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? limitRaw : 100
-    const rows = commentStore.listCommentsForChannelAdminPage(chatId, { limit, q })
-    const totalInChannel = commentStore.countCommentsByChatId(chatId)
+    const status =
+      req.query.status === 'answered' || req.query.status === 'pending' ? req.query.status : undefined
+    const rows = commentStore.listCommentsForChannelAdminPage(chatId, { limit, q, status })
+    const counts = commentStore.countCommentsByStatusForChatId(chatId)
+    const totalForFilter =
+      status === 'answered' ? counts.answered : status === 'pending' ? counts.pending : counts.total
     const wired = rows.map(({ comment: c, post_preview }) => ({
       comment_id: c.comment_id,
       post_id: c.post_id,
       post_preview,
       user_id: c.user_id,
       username: c.username,
+      avatar_url: c.avatar_url ?? null,
       text: c.text,
       reply: c.reply,
       timestamp: c.timestamp,
+      ...(c.source === 'telegram' || c.source === 'vk' ? { source: c.source } : {}),
     }))
     res.json({
       comments: wired,
-      total_in_channel: totalInChannel,
+      total_in_channel: counts.total,
+      counts,
       returned: wired.length,
-      truncated: totalInChannel > wired.length,
+      truncated: !q && totalForFilter > wired.length,
     })
   })
 
