@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var AP_UI_BUILD = '20261221-ap-ux2';
+  var AP_UI_BUILD = '20261221-ap-ux3';
   var AP_TAG_COLORS = ['#7F77DD', '#1D9E75', '#BA7517', '#3B82F6', '#EC4899', '#EF4444', '#6B7280', '#EAB308'];
   var AP_DEFAULT_TZ = (typeof Intl !== 'undefined' && Intl.DateTimeFormat)
     ? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Moscow')
@@ -430,19 +430,25 @@
       return '<option value="' + esc(tz) + '"' + (tz === selected ? ' selected' : '') + '>' + esc(tz) + '</option>';
     }).join('');
   }
-  function postActionButtons(p, compact) {
-    var html = '';
-    html += '<button type="button" class="btn btn-ghost btn-sm" data-ap-edit="' + esc(p.id) + '">' + (compact ? 'Изм.' : 'Редактировать') + '</button>';
+  function iconBtn(attr, icon, title, extraClass) {
+    return '<button type="button" class="ap-icon-btn' + (extraClass ? ' ' + extraClass : '') +
+      '" ' + attr + ' title="' + esc(title) + '" aria-label="' + esc(title) + '">' +
+      '<i data-lucide="' + icon + '"></i></button>';
+  }
+  function postActionButtons(p) {
+    var html = '<div class="ap-icon-actions">';
+    html += iconBtn('data-ap-edit="' + esc(p.id) + '"', 'pencil', 'Редактировать');
     if (p.status === 'active' || p.status === 'draft' || p.status === 'paused' || p.status === 'failed') {
-      html += '<button type="button" class="btn btn-ghost btn-sm" data-ap-now="' + esc(p.id) + '" title="Опубликовать сейчас">Сейчас</button>';
+      html += iconBtn('data-ap-now="' + esc(p.id) + '"', 'send', 'Опубликовать сейчас');
     }
     if (p.status === 'active') {
-      html += '<button type="button" class="btn btn-ghost btn-sm" data-ap-pause="' + esc(p.id) + '">Пауза</button>';
+      html += iconBtn('data-ap-pause="' + esc(p.id) + '"', 'pause', 'Пауза');
     } else if (p.status === 'paused' || p.status === 'failed' || p.status === 'draft') {
-      html += '<button type="button" class="btn btn-ghost btn-sm" data-ap-resume="' + esc(p.id) + '">Запустить</button>';
+      html += iconBtn('data-ap-resume="' + esc(p.id) + '"', 'play', 'Запустить');
     }
-    html += '<button type="button" class="btn btn-ghost btn-sm" data-ap-dup="' + esc(p.id) + '">Копия</button>';
-    html += '<button type="button" class="btn btn-danger btn-sm" data-ap-del="' + esc(p.id) + '">Удалить</button>';
+    html += iconBtn('data-ap-dup="' + esc(p.id) + '"', 'copy', 'Копия');
+    html += iconBtn('data-ap-del="' + esc(p.id) + '"', 'trash-2', 'Удалить', 'ap-icon-btn--danger');
+    html += '</div>';
     return html;
   }
   function truncate(s, n) {
@@ -677,49 +683,35 @@
     });
   }
 
-  function renderSidebar() {
+  function renderTabs() {
     var tabs = [
-      { id: 'schedule', icon: 'calendar', label: 'Расписание' },
+      { id: 'schedule', icon: 'calendar-clock', label: 'Очередь' },
       { id: 'posts', icon: 'list', label: 'Все посты' },
       { id: 'series', icon: 'repeat', label: 'Серии' },
       { id: 'stats', icon: 'bar-chart-2', label: 'Статистика' },
       { id: 'channels', icon: 'radio', label: 'Каналы' },
     ];
-    var html = '<div class="ap-sidebar-title"><i data-lucide="calendar-clock"></i> Автопостинг</div>';
-    html += '<p class="ap-nav-label">Навигация</p>';
-    tabs.forEach(function (t) {
-      html += '<button type="button" class="ap-nav-item' + (state.tab === t.id ? ' active' : '') + '" data-ap-tab="' + t.id + '">';
-      html += '<i data-lucide="' + t.icon + '"></i> ' + esc(t.label) + '</button>';
-    });
-    html += '<p class="ap-nav-label">Мои каналы</p>';
-    if (!state.channels.length) {
-      html += '<div class="ap-channel-item muted">Нет каналов</div>';
-    } else {
-      state.channels.forEach(function (c, i) {
-        html += '<div class="ap-channel-item" title="' + esc(channelLabel(c)) + '">';
-        html += '<span class="ap-channel-dot" style="background:' + channelColor(c.id, i) + '"></span>';
-        html += esc(channelLabel(c));
-        html += ' <span class="ap-platform-tag ap-platform-' + esc(channelPlatform(c)) + '">' + esc(platformLabel(channelPlatform(c))) + '</span>';
-        html += '</div>';
-      });
-    }
-    html += '<button type="button" class="ap-channel-add" data-ap-goto-integrations>+ Добавить канал</button>';
-    html += '<div class="ap-ui-build" title="Версия UI автопостинга">' + esc(AP_UI_BUILD) + '</div>';
-    return html;
+    return '<nav class="ap-tabs" aria-label="Разделы автопостинга">' + tabs.map(function (t) {
+      return '<button type="button" class="ap-tab' + (state.tab === t.id ? ' active' : '') +
+        '" data-ap-tab="' + t.id + '"><i data-lucide="' + t.icon + '"></i>' + esc(t.label) + '</button>';
+    }).join('') + '</nav>';
   }
 
-  function renderMetricsRow(stats) {
-    var s = stats || {};
+  function renderStatusStrip() {
+    var s = state.stats || {};
     var sch = state.scheduler || {};
     var failed = (state.posts || []).filter(function (p) { return p.status === 'failed'; }).length;
     var overdue = (state.posts || []).filter(isOverdue).length;
-    return '<div class="ap-metrics">' +
-      '<div class="ap-metric"><div class="label">В очереди</div><div class="value">' + (s.scheduledCount || 0) + '</div></div>' +
-      '<div class="ap-metric"><div class="label">Активных серий</div><div class="value">' + (s.activeSeries || 0) + '</div></div>' +
-      '<div class="ap-metric"><div class="label">Успешных отправок</div><div class="value">' + (s.successRate != null ? s.successRate + '%' : '—') + '</div></div>' +
-      '<div class="ap-metric' + (failed || overdue || sch.running === false ? ' ap-metric--warn' : '') + '"><div class="label">Планировщик</div><div class="value">' +
-      (sch.running === false ? 'стоп' : (failed ? failed + ' ошиб.' : (overdue ? overdue + ' ждут' : 'OK'))) +
-      '</div></div>' +
+    var running = sch.running !== false;
+    var pillClass = failed || overdue || !running ? 'warn' : 'ok';
+    var pillText = failed
+      ? failed + ' с ошибкой'
+      : (overdue ? overdue + ' ждут' : (running ? 'Всё в порядке' : 'Планировщик выключен'));
+    return '<div class="ap-status-strip ap-metrics">' +
+      '<div class="ap-stat"><span class="ap-stat-val">' + (s.scheduledCount || 0) + '</span><span class="ap-stat-lbl">в очереди</span></div>' +
+      '<div class="ap-stat"><span class="ap-stat-val">' + (s.activeSeries || 0) + '</span><span class="ap-stat-lbl">серий</span></div>' +
+      '<div class="ap-stat"><span class="ap-stat-val">' + (s.totalSent || 0) + '</span><span class="ap-stat-lbl">отправлено</span></div>' +
+      '<div class="ap-stat-pill ' + pillClass + '"><span class="ap-health-dot"></span>' + esc(pillText) + '</div>' +
       '</div>';
   }
 
@@ -728,13 +720,16 @@
     var running = sch.running !== false;
     var failed = (state.posts || []).filter(function (p) { return p.status === 'failed'; });
     var overdue = (state.posts || []).filter(isOverdue);
-    var html = '<div class="ap-health ' + (running && !failed.length && !overdue.length ? 'ok' : 'warn') + '">';
-    html += '<span class="ap-health-dot"></span>';
-    html += running
-      ? 'Планировщик работает · проверка каждые ' + Math.round((sch.tickMs || 15000) / 1000) + ' с'
-      : 'Планировщик не запущен — посты не уйдут, пока не перезапустите бота';
-    if (sch.lastTickAt) html += ' · последний проход ' + esc(fmtTime(sch.lastTickAt));
-    html += '</div>';
+    var html = '';
+    if (!running || failed.length || overdue.length) {
+      html += '<div class="ap-health ' + (running ? 'ok' : 'warn') + '">';
+      html += '<span class="ap-health-dot"></span>';
+      html += running
+        ? 'Планировщик работает · проверка каждые ' + Math.round((sch.tickMs || 15000) / 1000) + ' с'
+        : 'Планировщик не запущен — посты не уйдут, пока не перезапустите бота';
+      if (sch.lastTickAt) html += ' · последний проход ' + esc(fmtTime(sch.lastTickAt));
+      html += '</div>';
+    }
     if (failed.length) {
       html += '<div class="ap-alert ap-alert--danger"><div><strong>' + failed.length + ' публикаций с ошибкой</strong>';
       html += '<div class="text-sm">' + esc(truncate(failed[0].last_error || 'Неизвестная ошибка', 140)) + '</div></div>';
@@ -760,10 +755,10 @@
     }).slice(0, 24);
     if (!upcoming.length) {
       return '<div class="ap-empty"><i data-lucide="calendar-off"></i><h4>Очередь пуста</h4>' +
-        '<p>Запланируйте разовую публикацию, серию по дням или интервал</p>' +
-        '<button type="button" class="ap-btn-primary" style="width:auto;display:inline-block" data-ap-new-post>Создать пост</button></div>';
+        '<p>Запланируйте разовую публикацию или серию — быстрая форма сверху или «Новый пост»</p>' +
+        '<button type="button" class="ap-btn-primary ap-btn-inline" data-ap-new-post>Создать пост</button></div>';
     }
-    var html = '';
+    var html = '<div class="ap-queue-list">';
     var lastDay = '';
     upcoming.forEach(function (p) {
       var parts = partsInZone(p.scheduled_at, p.timezone || AP_DEFAULT_TZ);
@@ -779,21 +774,30 @@
       }
       var ci = state.channels.findIndex(function (c) { return String(c.id) === String(p.target_channel_id); });
       var color = channelColor(p.target_channel_id, ci);
-      html += '<div class="ap-upcoming-item' + (isOverdue(p) ? ' overdue' : '') + (p.status === 'draft' ? ' draft' : '') + '">';
-      html += '<span class="ap-upcoming-time">' + esc(fmtTimeTz(p.scheduled_at, p.timezone)) + (p.status === 'draft' ? '<span class="ap-draft-badge">черновик</span>' : '') + '</span>';
+      html += '<article class="ap-upcoming-item ap-queue-item' + (isOverdue(p) ? ' overdue' : '') + (p.status === 'draft' ? ' draft' : '') + '">';
       html += '<span class="ap-upcoming-stripe" style="background:' + color + '"></span>';
-      html += '<div class="ap-upcoming-main"><span class="ap-upcoming-text" title="' + esc(p.text) + '">' + esc(truncate(p.text || '—', 70)) + '</span>';
-      html += '<div class="ap-upcoming-meta">' + renderPostTagsHtml(p.tags, false);
-      html += '<span class="ap-upcoming-channel">' + esc(postChannelName(p)) + ' · ' + esc(platformLabel(p.platform || 'telegram')) + (p.schedule_type === 'recurring' && p.sent_count ? ' · отправок: ' + p.sent_count : '') + '</span></div></div>';
-      html += '<div class="ap-upcoming-actions">' + postActionButtons(p, true) + '</div>';
+      html += '<div class="ap-queue-when">';
+      html += '<span class="ap-upcoming-time">' + esc(fmtTimeTz(p.scheduled_at, p.timezone)) + '</span>';
+      if (p.status === 'draft') html += '<span class="ap-draft-badge">черновик</span>';
+      else if (p.schedule_type === 'recurring') html += '<span class="ap-badge ap-badge-series">серия</span>';
       html += '</div>';
+      html += '<div class="ap-upcoming-main">';
+      html += '<span class="ap-upcoming-text" title="' + esc(p.text) + '">' + esc(truncate(p.text || '—', 90)) + '</span>';
+      html += '<div class="ap-upcoming-meta">' + renderPostTagsHtml(p.tags, false);
+      html += '<span class="ap-upcoming-channel">' + esc(postChannelName(p)) + ' · ' + esc(platformLabel(p.platform || 'telegram'));
+      if (p.schedule_type === 'recurring' && p.sent_count) html += ' · ×' + p.sent_count;
+      html += '</span></div>';
       if (p.status === 'draft') {
-        html += '<div class="ap-upcoming-hint">Черновик не публикуется сам — нажмите «Запустить», когда он будет готов.</div>';
+        html += '<div class="ap-upcoming-hint">Черновик не уйдёт сам — нажмите «Запустить», когда он будет готов.</div>';
       }
       if (p.last_error && p.status !== 'sent') {
         html += '<div class="ap-upcoming-error">' + esc(truncate(p.last_error, 160)) + '</div>';
       }
+      html += '</div>';
+      html += '<div class="ap-upcoming-actions">' + postActionButtons(p) + '</div>';
+      html += '</article>';
     });
+    html += '</div>';
     return html;
   }
 
@@ -810,27 +814,35 @@
     var now = new Date();
     now.setMinutes(now.getMinutes() + 30);
     var dtLocal = fmtDateInput(now) + 'T' + String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
-    return '<div class="form-group"><label>Мессенджер</label><div class="ap-platform-tabs" id="apQuickPlatform">' +
+    var hh = String(now.getHours()).padStart(2, '0');
+    var mm = String(now.getMinutes()).padStart(2, '0');
+    return '<div class="ap-composer">' +
+      '<div class="ap-composer-row">' +
+      '<div class="ap-platform-tabs" id="apQuickPlatform">' +
       '<button type="button" class="ap-platform-tab' + (quickPlatform === 'telegram' ? ' active' : '') + '" data-qplatform="telegram">Telegram</button>' +
-      '<button type="button" class="ap-platform-tab' + (quickPlatform === 'max' ? ' active' : '') + '" data-qplatform="max">MAX</button></div></div>' +
-      '<div class="form-group"><label>Канал</label><select class="select" id="apQuickChannel">' + opts + '</select></div>' +
-      '<div class="form-group"><label>Текст поста</label><textarea class="textarea" id="apQuickText" rows="4" placeholder="Введите текст…"></textarea></div>' +
-      '<label class="muted text-sm">Тип</label>' +
+      '<button type="button" class="ap-platform-tab' + (quickPlatform === 'max' ? ' active' : '') + '" data-qplatform="max">MAX</button></div>' +
+      '<select class="select" id="apQuickChannel" aria-label="Канал">' + opts + '</select>' +
+      '</div>' +
+      '<textarea class="textarea" id="apQuickText" rows="3" placeholder="Текст поста…"></textarea>' +
+      '<div class="ap-composer-row ap-composer-sched">' +
       '<div class="ap-schedule-types" id="apQuickTypes">' +
-      '<button type="button" class="ap-schedule-type active" data-qtype="once">📅 Разово</button>' +
-      '<button type="button" class="ap-schedule-type" data-qtype="daily">🔄 Ежедневно</button>' +
-      '<button type="button" class="ap-schedule-type" data-qtype="weekly">🗓 По дням</button>' +
+      '<button type="button" class="ap-schedule-type active" data-qtype="once">Разово</button>' +
+      '<button type="button" class="ap-schedule-type" data-qtype="daily">Каждый день</button>' +
+      '<button type="button" class="ap-schedule-type" data-qtype="weekly">По дням</button>' +
       '</div>' +
-      '<div class="form-row" id="apQuickOnce">' +
-      '<div class="form-group"><label>Дата</label><input type="date" class="input" id="apQuickDate" value="' + fmtDateInput(now) + '"/></div>' +
-      '<div class="form-group"><label>Время</label><input type="time" class="input" id="apQuickTime" value="' + String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0') + '"/></div>' +
+      '<div class="form-row ap-composer-when" id="apQuickOnce">' +
+      '<input type="date" class="input" id="apQuickDate" value="' + fmtDateInput(now) + '" aria-label="Дата"/>' +
+      '<input type="time" class="input" id="apQuickTime" value="' + hh + ':' + mm + '" aria-label="Время"/>' +
       '</div>' +
-      '<div id="apQuickRecur" class="hidden">' +
-      '<div class="form-group"><label>Время публикации</label><input type="time" class="input" id="apQuickRecurTime" value="09:00"/></div>' +
-      '<div class="form-group" id="apQuickWdWrap" style="display:none"><label>Дни недели</label><div class="ap-weekdays" id="apQuickWd"></div></div>' +
-      '<div class="ap-next-slot" id="apQuickNext"></div></div>' +
+      '<div id="apQuickRecur" class="hidden ap-composer-when">' +
+      '<input type="time" class="input" id="apQuickRecurTime" value="09:00" aria-label="Время публикации"/>' +
+      '<div id="apQuickWdWrap" style="display:none"><div class="ap-weekdays" id="apQuickWd"></div></div>' +
+      '</div>' +
+      '<button type="button" class="ap-btn-primary ap-btn-inline" id="apQuickSubmit">Запланировать</button>' +
+      '</div>' +
+      '<div class="ap-next-slot" id="apQuickNext"></div>' +
       '<div class="ap-next-slot" id="apQuickNextOnce"></div>' +
-      '<button type="button" class="ap-btn-primary" id="apQuickSubmit" style="margin-top:0.75rem">Запланировать</button>';
+      '</div>';
   }
 
   function updateQuickNextHint(root, qType) {
@@ -896,13 +908,13 @@
   }
 
   function renderSchedulePage() {
-    return renderMetricsRow(state.stats) +
+    return renderStatusStrip() +
       renderSchedulerBar() +
-      '<div class="ap-grid-2">' +
-      '<div class="ap-card"><h3>Очередь публикаций</h3>' + renderUpcomingList() + '</div>' +
-      '<div class="ap-card"><h3>Быстрый постинг</h3>' + renderQuickForm() + '</div>' +
-      '</div>' +
-      '<div class="ap-card"><h3>Серии</h3>' + renderSeriesTable() + '</div>';
+      '<div class="ap-card ap-composer-card"><div class="ap-section-head"><h3>Быстрый пост</h3>' +
+      '<span class="muted text-sm">Без медиа и кнопок — для полного поста нажмите «Новый пост»</span></div>' +
+      renderQuickForm() + '</div>' +
+      '<div class="ap-card ap-queue-wrap"><div class="ap-section-head"><h3>Очередь</h3></div>' +
+      renderUpcomingList() + '</div>';
   }
 
   function renderPostsFilters() {
@@ -978,7 +990,7 @@
     if (!filtered.length) {
       html += '<div class="ap-empty"><i data-lucide="file-text"></i><h4>Постов не найдено</h4>' +
         '<p>Измените фильтры или создайте новый пост</p>' +
-        '<button type="button" class="ap-btn-primary" style="width:auto;display:inline-block" data-ap-new-post>Создать пост</button></div>';
+        '<button type="button" class="ap-btn-primary ap-btn-inline" data-ap-new-post>Создать пост</button></div>';
       return html;
     }
     html += '<div class="ap-table-wrap"><table class="ap-table"><thead><tr>' +
@@ -1025,8 +1037,7 @@
   }
 
   function renderSeriesPage() {
-    return '<div class="ap-page-header"><h2>Серии</h2><button type="button" class="ap-topbar-btn" data-ap-new-post><i data-lucide="plus"></i> Новая серия</button></div>' +
-      renderSeriesTable();
+    return renderSeriesTable();
   }
 
   function renderStatsPage() {
@@ -1094,7 +1105,7 @@
     if (!state.channels.length) {
       html += '<div class="ap-empty"><i data-lucide="radio"></i><h4>Каналы не подключены</h4>' +
         '<p>Подключите Telegram в разделе «Интеграции» и добавьте бота админом</p>' +
-        '<button type="button" class="ap-btn-primary" style="width:auto;display:inline-block" data-ap-goto-integrations>Перейти в интеграции</button></div>';
+        '<button type="button" class="ap-btn-primary ap-btn-inline" data-ap-goto-integrations>Перейти в интеграции</button></div>';
     } else {
       state.channels.forEach(function (c, i) {
         html += '<div class="ap-channel-card">';
@@ -1104,7 +1115,7 @@
         html += '<button type="button" class="btn btn-ghost btn-sm" data-ap-goto-integrations>Настройки</button>';
         html += '</div>';
       });
-      html += '<button type="button" class="ap-btn-primary" style="margin-top:0.5rem" data-ap-goto-integrations>Подключить новый канал</button>';
+      html += '<button type="button" class="ap-btn-primary ap-btn-inline" data-ap-goto-integrations>Подключить новый канал</button>';
     }
     html += '</div>';
     html += '<div class="ap-card"><h3>Шаблоны постов</h3>';
@@ -1133,13 +1144,14 @@
 
   function buildWeekdayHtml(prefix, selected) {
     var sel = selected || [1, 2, 3, 4, 5];
+    var order = [1, 2, 3, 4, 5, 6, 0];
     var html = '';
-    for (var d = 0; d <= 6; d++) {
+    order.forEach(function (d) {
       var checked = sel.indexOf(d) >= 0;
       html += '<label class="ap-weekday' + (checked ? ' checked' : '') + '">';
       html += '<input type="checkbox" class="' + prefix + '_wd" value="' + d + '"' + (checked ? ' checked' : '') + '/>';
       html += WEEKDAY_LABELS[d] + '</label>';
-    }
+    });
     return html;
   }
 
@@ -1208,9 +1220,9 @@
       '<div class="ap-modal-footer-actions">' +
       '<button type="button" class="btn btn-ghost" data-ap-modal-close>Отмена</button>' +
       '<button type="button" class="btn btn-ghost" data-ap-save-draft>Черновик</button>' +
-      '<button type="button" class="btn btn-ghost" data-ap-publish-now>Опубликовать сейчас</button>' +
+      '<button type="button" class="btn btn-ghost" data-ap-publish-now>Сейчас</button>' +
       '<button type="button" class="ap-topbar-btn" data-ap-submit-post>' +
-      (editPost && editPost.id ? 'Сохранить ▶' : 'Запланировать ▶') +
+      (editPost && editPost.id ? 'Сохранить' : 'Запланировать') +
       '</button>' +
       '</div></div>';
 
@@ -1658,10 +1670,9 @@
       function channelPickerHtml() {
         if (!platformChannels.length) {
           return '<p class="text-sm muted ap-channel-empty">Нет каналов ' + esc(platformLabel(modalState.platform)) +
-            '. Добавьте бота администратором — список не заполняется сам.</p>';
+            '. Подключите бота админом в «Интеграциях».</p>';
         }
-        var html = '<p class="text-sm muted ap-channel-hint">Отметьте один или несколько каналов — в каждый уйдёт своя копия поста.</p>';
-        html += '<div class="ap-channel-picker" id="apChannelPicker">';
+        var html = '<div class="ap-channel-picker" id="apChannelPicker">';
         platformChannels.forEach(function (c, i) {
           var cid = String(c.id);
           var on = modalState.channels.indexOf(cid) >= 0;
@@ -1727,18 +1738,13 @@
       }
 
       body.innerHTML =
-        '<section class="ap-form-section" id="apSecPlatform"><h3>Мессенджер</h3>' +
+        '<section class="ap-form-section" id="apSecPlatform"><h3>Куда публиковать</h3>' +
         '<div class="ap-platform-tabs">' +
         '<button type="button" class="ap-platform-tab' + (modalState.platform === 'telegram' ? ' active' : '') + '" data-ap-platform="telegram">Telegram</button>' +
         '<button type="button" class="ap-platform-tab' + (modalState.platform === 'max' ? ' active' : '') + '" data-ap-platform="max">MAX</button>' +
         '</div>' +
-        '<p class="text-sm muted ap-platform-hint">Пост уйдёт только в выбранный мессенджер</p></section>' +
-        '<section class="ap-form-section" id="apSecChannels"><h3>Куда публиковать · ' + esc(platformLabel(modalState.platform)) + '</h3>' +
-        channelPickerHtml() +
+        '<div id="apSecChannels" class="ap-channel-block">' + channelPickerHtml() + '</div>' +
         '</section>' +
-        '<section class="ap-form-section" id="apSecTags"><h3>Теги</h3>' +
-        '<p class="text-sm muted ap-tag-hint">До 10 тегов · для группировки и фильтрации постов</p>' +
-        '<div id="apTagEditor">' + buildTagEditorHtml(modalState.tags, modalState.tagDraftColor) + '</div></section>' +
         '<section class="ap-form-section" id="apSecText"><h3>Текст</h3>' +
         '<div id="apTextEditorMount" class="ap-text-editor-mount"></div>' +
         '<textarea class="textarea hidden" id="apModalText" rows="4">' + esc(modalState.text) + '</textarea>' +
@@ -1770,6 +1776,9 @@
         '<div class="ap-tz-row"><label class="ap-tz-label">Часовой пояс</label>' +
         '<select class="select" id="apTimezone">' + tzOptionsHtml(modalState.timezone) + '</select></div>' +
         '<div class="ap-next-slot" id="apNextSlot"></div>' +
+        '<details class="ap-advanced" id="apSecTags"' + (modalState.tags.length ? ' open' : '') + '>' +
+        '<summary>Теги</summary>' +
+        '<div id="apTagEditor">' + buildTagEditorHtml(modalState.tags, modalState.tagDraftColor) + '</div></details>' +
         '<details class="ap-advanced"' + (modalState.hoursFrom || modalState.repeatLimit || modalState.minIntervalHours ? ' open' : '') + '>' +
         '<summary>Гибкие условия</summary>' +
         '<div class="form-row"><div class="form-group"><label>Публиковать с</label><input type="time" class="input" id="apHoursFrom" value="' + esc(modalState.hoursFrom) + '"/></div>' +
@@ -1799,7 +1808,7 @@
         '<label>Инлайн-кнопки</label>' +
         '<button type="button" class="btn btn-ghost btn-sm" id="apAddInlineRow">+ Добавить ряд</button>' +
         '</div>' +
-        '<p class="text-sm muted ap-inline-hint">До 8 рядов · 1 или 2 кнопки в ряду · URL с https://</p>' +
+        '<p class="text-sm muted ap-inline-hint">До 8 рядов, 1–2 кнопки, ссылка https://</p>' +
         '<div id="apInlineRows" class="ap-inline-rows">' + buildInlineRowsEditorHtml(modalState.inlineRows) + '</div>' +
         '</div></section>' +
         (editPost && editPost.id
@@ -2477,33 +2486,18 @@
   function renderShell() {
     var main = qs('#mainContent');
     if (!main) return;
-    var headerBtn = state.tab === 'schedule' || state.tab === 'posts'
-      ? '<button type="button" class="ap-topbar-btn" data-ap-new-post><i data-lucide="plus"></i> Новый пост</button>'
-      : '';
+    var newBtn = '<button type="button" class="ap-btn-primary ap-btn-new" data-ap-new-post><i data-lucide="plus"></i> Новый пост</button>';
     main.innerHTML =
       '<div class="ap-hub">' +
-      '<aside class="ap-sidebar" id="apSidebar">' + renderSidebar() + '</aside>' +
+      '<div class="ap-toolbar">' + renderTabs() + newBtn + '</div>' +
       '<div class="ap-main">' +
-      (state.tab !== 'schedule' ? '<div class="ap-page-header"><h2>' + esc({
-        posts: 'Все посты', series: 'Серии', stats: 'Статистика', channels: 'Каналы и шаблоны',
-      }[state.tab] || '') + '</h2>' + headerBtn + '</div>' : '') +
       '<div id="apContent">' + renderContent() + '</div>' +
       '</div></div>';
     bindPostActions(main);
     bindScheduleExtras(main);
     refreshIcons(main);
     if (window.AdminShell && window.AdminShell.setTopbarActions) {
-      if (state.tab === 'schedule') {
-        window.AdminShell.setTopbarActions(
-          '<button type="button" class="ap-topbar-btn" data-ap-new-post><i data-lucide="plus"></i> Новый пост</button>'
-        );
-        qsa('[data-ap-new-post]', qs('#topbarActions') || document).forEach(function (btn) {
-          btn.addEventListener('click', function () { openPostModal(null); });
-        });
-        refreshIcons(qs('#topbarActions'));
-      } else {
-        window.AdminShell.setTopbarActions('');
-      }
+      window.AdminShell.setTopbarActions('');
     }
   }
 
