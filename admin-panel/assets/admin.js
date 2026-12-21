@@ -9682,6 +9682,97 @@
       });
   }
 
+  function sqliteUtc(value) {
+    return value ? String(value).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(value) ? '' : 'Z') : value;
+  }
+
+  function passkeyItemHtml(pk, localId) {
+    var used = pk.last_used_at ? 'вход ' + formatRelativeTime(sqliteUtc(pk.last_used_at)) : 'ещё не использовался';
+    return (
+      '<div class="passkey-item" data-passkey-id="' + esc(pk.id) + '">' +
+      '<span class="passkey-item-icon"><i data-lucide="fingerprint"></i></span>' +
+      '<div class="passkey-item-body">' +
+      '<div class="passkey-item-name">' + esc(pk.name) +
+      (pk.id === localId ? ' <span class="badge badge-active">Это устройство</span>' : '') +
+      '</div>' +
+      '<div class="passkey-item-meta">Добавлен ' + esc(fmtDate(sqliteUtc(pk.created_at))) + ' · ' + esc(used) + '</div>' +
+      '</div>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-passkey-remove title="Отключить ключ"><i data-lucide="trash-2"></i></button>' +
+      '</div>'
+    );
+  }
+
+  function loadPasskeyPanel(host) {
+    var PK = window.CBPasskey;
+    if (!host || !PK) return;
+    var device = PK.device();
+    host.innerHTML = sectionHead('Вход без пароля', 'Touch ID, Face ID, Windows Hello') + '<p class="muted">Загрузка…</p>';
+    Promise.all([PK.list(), PK.platformAvailable()])
+      .then(function (res) {
+        if (!document.body.contains(host)) return;
+        var keys = res[0];
+        var platform = res[1];
+        var localId = PK.localId();
+        var html = sectionHead('Вход без пароля', 'Touch ID, Face ID, Windows Hello');
+        if (keys.length) {
+          html += '<div class="passkey-list">' + keys.map(function (k) { return passkeyItemHtml(k, localId); }).join('') + '</div>';
+        } else {
+          html +=
+            '<p class="passkey-empty">Подключите ' + esc(device.method) +
+            ', чтобы входить в панель одним касанием. Пароль продолжит работать.</p>';
+        }
+        if (!PK.supported()) {
+          html += '<p class="muted" style="font-size:0.8rem">Откройте панель по HTTPS в современном браузере, чтобы подключить ключ.</p>';
+        } else if (!platform) {
+          html += '<p class="muted" style="font-size:0.8rem">На этом устройстве нет Touch ID или другого встроенного способа подтверждения.</p>';
+        } else if (!keys.some(function (k) { return k.id === localId; })) {
+          html +=
+            '<button type="button" class="btn btn-primary" id="passkeyAdd"><i data-lucide="fingerprint"></i> Подключить ' +
+            esc(device.method) + ' на этом ' + (device.os === 'Устройство' ? 'устройстве' : esc(device.os)) + '</button>';
+        }
+        host.innerHTML = html;
+        refreshIcons();
+        var add = qs('#passkeyAdd', host);
+        if (add) {
+          add.addEventListener('click', function () {
+            add.disabled = true;
+            PK.register()
+              .then(function () {
+                showToast(device.method + ' подключён — теперь можно входить без пароля', 'success');
+                loadPasskeyPanel(host);
+              })
+              .catch(function (err) {
+                add.disabled = false;
+                if (err.duplicate) {
+                  showToast('Ключ этого устройства уже подключён', 'info');
+                  return;
+                }
+                if (!err.cancelled) showToast(err.message || 'Не удалось подключить', 'error');
+              });
+          });
+        }
+        qsa('[data-passkey-remove]', host).forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            var item = btn.closest('[data-passkey-id]');
+            var id = item.getAttribute('data-passkey-id');
+            showConfirm('Отключить ключ?', 'Вход с этого устройства без пароля перестанет работать. Ключ также можно удалить в «Пароли» на устройстве.', function () {
+              PK.remove(id)
+                .then(function () {
+                  showToast('Ключ отключён', 'success');
+                  loadPasskeyPanel(host);
+                })
+                .catch(function (err) {
+                  showToast(err.message || 'Ошибка', 'error');
+                });
+            });
+          });
+        });
+      })
+      .catch(function () {
+        if (document.body.contains(host)) host.innerHTML = sectionHead('Вход без пароля', '') + '<p class="muted">Не удалось загрузить ключи</p>';
+      });
+  }
+
   function paintSettingsPage(main, s, logAi, proxy) {
         var sec = s.poll_interval_sec != null ? s.poll_interval_sec : 30;
         var html = renderTelegramProxyPanel(proxy);
@@ -9714,6 +9805,7 @@
         html += '</div>';
 
         html += '<div>';
+        html += '<div class="panel" id="passkeyPanel" style="margin-bottom:0.75rem"></div>';
         html += '<div class="panel panel-danger" style="border-color:rgba(239,68,68,0.3)">';
         html += '<div class="content-block-head"><div><h3 style="color:var(--danger)"><i data-lucide="alert-triangle" style="width:14px;height:14px;vertical-align:-2px;margin-right:4px"></i>Опасная зона</h3>';
         html += '<p class="block-desc">Необратимые операции — только при необходимости</p></div></div>';
@@ -9736,6 +9828,7 @@
         bindTelegramProxyPanel(main);
         bindToggleRows(main, null);
         bindAiOperatorPanel(main, logAi);
+        loadPasskeyPanel(qs('#passkeyPanel', main));
         qs('#set_save_poll', main).addEventListener('click', function () {
           var v = Number(qs('#set_poll', main).value);
           postJson('/settings', { poll_interval: v })
