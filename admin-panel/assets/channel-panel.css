@@ -1,5 +1,11 @@
 /* Кабинет администратора канала (поверх admin.css) */
 
+.cp-body .btn { gap: 6px; }
+.cp-body .btn svg { width: 16px; height: 16px; flex: none; }
+.cp-body .btn-sm svg { width: 14px; height: 14px; }
+.cp-body .btn-sm { padding: 0.4rem 0.7rem; }
+.cp-body .btn-icon.btn-sm { padding: 0.4rem; }
+
 .cp-loading { display: flex; justify-content: center; padding: 64px 0; }
 .cp-login-spinner {
   width: 32px; height: 32px; border-radius: 50%;
@@ -30,6 +36,8 @@
   font-family: var(--font-mono); font-size: 12.5px; padding: 2px 7px; border-radius: 6px;
   background: var(--surface-2); border: 1px solid var(--border); color: var(--text-primary);
 }
+.cp-login-card a.btn { text-decoration: none; }
+.cp-login-card .login-hint a { color: var(--accent); font-weight: 600; text-decoration: none; }
 .cp-login-status { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 18px 0 6px; text-align: center; }
 
 /* ---------- avatars ---------- */
@@ -272,6 +280,7 @@ button.cp-comment-author:hover { color: var(--accent); }
 .cp-link { border: 0; background: none; padding: 0; font: inherit; font-size: 12.5px; color: var(--accent); cursor: pointer; font-weight: 600; }
 .cp-link:hover { text-decoration: underline; }
 .cp-link.danger { color: var(--danger); }
+.cp-link--title { align-self: flex-start; text-align: left; font-size: 14px; color: var(--text-primary); }
 .cp-comment-actions { display: flex; align-items: center; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
 .cp-comment-actions .muted svg { width: 13px; height: 13px; vertical-align: -2px; }
 .cp-danger-ghost:hover { color: var(--danger) !important; background: var(--danger-muted) !important; }
@@ -360,8 +369,10 @@ button.cp-comment-author:hover { color: var(--accent); }
   .cp-kpi-value { font-size: 21px; }
   .cp-kpi-icon { display: none; }
   .cp-kpi-label { padding-right: 0; }
+  .cp-body .breadcrumb { display: none; }
   .cp-tabs { width: 100%; }
-  .cp-tab { flex: 1; justify-content: center; padding: 8px 6px; font-size: 13px; }
+  .cp-tab { flex: 1; justify-content: center; padding: 8px 4px; font-size: 13px; white-space: nowrap; gap: 5px; }
+  .cp-search { flex-basis: 100%; }
   .cp-select { flex: 1; min-width: 0; }
   .cp-chart { height: 150px; gap: 2px; }
   .cp-chart-lbl { font-size: 9px; }

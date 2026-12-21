@@ -917,8 +917,8 @@
     api(chPath('/settings')).then(function (s) {
       if (seq !== state.renderSeq) return;
       var html = '<div class="cp-grid-2">' +
-        '<section class="card-like cp-card"><h3>Связь с менеджером</h3><p class="muted text-sm">Кнопка «Написать менеджеру» в мини-приложении. Ссылка https://… или @username.</p>' +
-        '<div class="cp-copy"><input class="input" id="sManager" placeholder="https://max.ru/… или @username" value="' + esc(s.manager_url || '') + '"><button class="btn btn-primary btn-sm" data-action="save-manager">Сохранить</button></div></section>' +
+        '<section class="card-like cp-card"><h3>Связь с менеджером</h3><p class="muted text-sm">Кнопка «Написать менеджеру» в мини-приложении. Полная ссылка на профиль или чат менеджера (https://…). Пустое поле — кнопка скрыта.</p>' +
+        '<div class="cp-copy"><input class="input" id="sManager" type="url" placeholder="https://max.ru/…" value="' + esc(s.manager_url || '') + '"><button class="btn btn-primary btn-sm" data-action="save-manager">Сохранить</button></div></section>' +
         '<section class="card-like cp-card"><h3>Антиспам</h3>' +
         '<div class="toggle-row"><div><div class="toggle-label">Блокировать ссылки</div><div class="toggle-hint">Комментарии со ссылками не публикуются</div></div><button class="switch' + (s.block_links ? ' on' : '') + '" data-action="save-toggle" data-key="block_links"></button></div>' +
         '<div class="toggle-row"><div><div class="toggle-label">Антифлуд</div><div class="toggle-hint">Ограничивает слишком частые комментарии одного человека</div></div><button class="switch' + (s.flood_protection ? ' on' : '') + '" data-action="save-toggle" data-key="flood_protection"></button></div>' +
@@ -929,7 +929,7 @@
         '<section class="card-like cp-card cp-span-2"><h3>Ограниченные пользователи · ' + s.bans.length + '</h3>' +
         (s.bans.length
           ? '<div class="cp-list">' + s.bans.map(function (b) {
-            return '<div class="cp-list-row cp-list-row--static">' + avatar('ID ' + b.user_id) + '<span class="cp-list-main"><button class="cp-link" data-action="user-open" data-user="' + b.user_id + '">ID ' + b.user_id + '</button><span class="cp-list-meta">с ' + esc(fmtDate(b.created_at.replace(' ', 'T') + 'Z')) + (b.reason ? ' · ' + esc(b.reason) : '') + '</span></span><button class="btn btn-ghost btn-sm" data-action="user-ban" data-user="' + b.user_id + '" data-banned="1">Снять</button></div>';
+            return '<div class="cp-list-row cp-list-row--static">' + avatar(b.name || ('ID ' + b.user_id)) + '<span class="cp-list-main"><button class="cp-link cp-link--title" data-action="user-open" data-user="' + b.user_id + '">' + esc(b.name || ('ID ' + b.user_id)) + '</button><span class="cp-list-meta">с ' + esc(fmtDate(b.created_at.replace(' ', 'T') + 'Z')) + (b.reason ? ' · ' + esc(b.reason) : '') + '</span></span><button class="btn btn-ghost btn-sm" data-action="user-ban" data-user="' + b.user_id + '" data-banned="1">Снять</button></div>';
           }).join('') + '</div>'
           : '<div class="cp-empty-mini">Никто не ограничен. Ограничить можно из карточки пользователя или комментария.</div>') +
         '</section>' +
@@ -939,9 +939,10 @@
     }).catch(function (e) { if (seq === state.renderSeq) setContent(errorHtml(e)); });
   }
 
+  /** Resolves with the saved settings, or null after showing the error. */
   function saveSettings(patch, msg) {
     return api(chPath('/settings'), { method: 'POST', body: patch }).then(function (r) { toast(msg || 'Сохранено'); return r; })
-      .catch(function (e) { toast(e.message, 'error'); throw e; });
+      .catch(function (e) { toast(e.message, 'error'); return null; });
   }
 
   // ---------- actions ----------
@@ -1074,14 +1075,14 @@
         var next = !el.classList.contains('on');
         el.classList.toggle('on', next);
         var patch = {}; patch[key] = next;
-        saveSettings(patch).catch(function () { el.classList.toggle('on', !next); });
+        saveSettings(patch).then(function (r) { if (!r) el.classList.toggle('on', !next); });
         break;
       }
       case 'save-stopwords': {
         var words = qs('#sStop').value.split(/[,\n]/).map(function (w) { return w.trim(); }).filter(Boolean);
         busy(el, true);
         saveSettings({ stopwords: words }, 'Стоп-слова сохранены').then(function (r) {
-          qs('#sStop').value = (r.stopwords || []).join(', ');
+          if (r) qs('#sStop').value = (r.stopwords || []).join(', ');
         }).finally(function () { busy(el, false); });
         break;
       }

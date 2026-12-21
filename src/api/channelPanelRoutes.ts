@@ -914,7 +914,12 @@ export function createChannelPanelRouter(deps: ChannelPanelRouterDeps): express.
       block_links: extras.block_links,
       flood_protection: extras.flood_protection,
       stopwords: extras.stopwords,
-      bans: channelUserBanStore.listForChannel(access.chatId),
+      bans: channelUserBanStore.listForChannel(access.chatId).map((b) => ({
+        ...b,
+        name:
+          channelSubscriberSnapshotStore.listMembersForUser(b.user_id).find((m) => m.name)?.name ??
+          commentStore.latestUsernameForUser(b.user_id),
+      })),
     })
   })
 
@@ -924,7 +929,7 @@ export function createChannelPanelRouter(deps: ChannelPanelRouterDeps): express.
     if ('manager_url' in body) {
       const managerUrl = parseManagerUrlInput(body.manager_url)
       if (managerUrl === 'invalid') {
-        res.status(400).json({ error: 'Ссылка на менеджера должна начинаться с https:// или быть @username' })
+        res.status(400).json({ error: 'Укажите полную ссылку, начинающуюся с https://' })
         return
       }
       channelSettingsStore.setManagerUrl(access.chatId, managerUrl)
