@@ -20,6 +20,9 @@
   var dashPeriodDays = 7;
   var channelsCache = [];
   var channelsCacheLight = false;
+  var channelsLoadSeq = 0;
+  var channelsMetaRetryTimer = null;
+  var channelDetailMetaRetryFor = null;
   var selectedChannelId = null;
   var channelDetailTab = 'stats';
   var channelSettingsEditing = false;
@@ -1866,6 +1869,16 @@
     });
   }
 
+  function bindAttentionStrip(root) {
+    if (!root) return;
+    qsa('.attention-card', root).forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        navigate(btn.getAttribute('data-route') || 'dashboard');
+        closeSidebarMobile();
+      });
+    });
+  }
+
   function sectionHead(title, desc) {
     return (
       '<div class="content-block-head"><div><h3>' +
@@ -2114,6 +2127,12 @@
           '<div class="stat-card"><div class="label">Ответы админов</div><div class="value">' +
           esc(fmtNum(totals.admin_replies_in_period)) +
           '</div><div class="sub">за выбранный период</div></div>';
+        html +=
+          '<div class="stat-card"><div class="label">Без ответа</div><div class="value">' +
+          esc(fmtNum(totals.unanswered_comments)) +
+          '</div><div class="sub">за период: ' +
+          esc(fmtNum(totals.unanswered_in_period)) +
+          '</div></div>';
         html += '</div>';
         html += sectionHead('Воронка аудитории', 'Путь от подписки на бота до активности в мини-приложении');
         html += '<div class="funnel">';
@@ -2178,7 +2197,11 @@
             esc(fmtNum(c.post_count)) +
             ' постов · ' +
             esc(fmtNum(c.comments_in_period)) +
-            ' за период</div></a>';
+            ' за период' +
+            (c.unanswered_count
+              ? ' · без ответа: ' + esc(fmtNum(c.unanswered_count))
+              : '') +
+            '</div></a>';
         });
         if (chans.length === 0) {
           html += '<p class="muted">Нет подключённых каналов</p>';
@@ -2323,6 +2346,55 @@
     return html;
   }
 
+  function renderAttentionStrip(totals) {
+    var items = [];
+    var unanswered = Number(totals.unanswered_comments) || 0;
+    var pending = Number(totals.channels_pending) || 0;
+    var restricted = Number(totals.restricted_users) || 0;
+    if (unanswered > 0) {
+      items.push({
+        route: 'comments',
+        label: 'Без ответа',
+        value: unanswered,
+        hint: 'комментарии ждут ответа',
+      });
+    }
+    if (pending > 0) {
+      items.push({
+        route: 'channels',
+        label: 'Ожидают прав',
+        value: pending,
+        hint: 'каналы без прав администратора',
+      });
+    }
+    if (restricted > 0) {
+      items.push({
+        route: 'users',
+        label: 'Ограничены',
+        value: restricted,
+        hint: 'пользователи с ограничением',
+      });
+    }
+    if (!items.length) {
+      return '<section class="attention-strip attention-strip-ok"><strong>Сейчас спокойно.</strong> Нет комментариев без ответа, каналов без прав и ограниченных пользователей.</section>';
+    }
+    var html = '<section class="attention-strip"><div class="attention-strip-title">Требует внимания</div><div class="attention-strip-grid">';
+    items.forEach(function (item) {
+      html +=
+        '<button type="button" class="attention-card" data-route="' +
+        esc(item.route) +
+        '"><span class="attention-card-value">' +
+        esc(fmtNum(item.value)) +
+        '</span><span class="attention-card-label">' +
+        esc(item.label) +
+        '</span><span class="attention-card-hint">' +
+        esc(item.hint) +
+        '</span></button>';
+    });
+    html += '</div></section>';
+    return html;
+  }
+
   function renderDashboard(showLoading) {
     var main = qs('#mainContent');
     if (!main) return;
@@ -2341,12 +2413,14 @@
         var d = parts[0];
         var act = parts[1];
         var html = renderQuickNav();
+        html += renderAttentionStrip(d.totals || {});
         html += renderMaxDashboardSection(d, act, periodLabel);
         html += renderHomeBotLauncher();
         html +=
           '<div id="dashTgSlot" class="dash-loading muted" style="padding:1rem 0">Загрузка метрик Telegram…</div>';
         main.innerHTML = html;
         bindQuickNav(main);
+        bindAttentionStrip(main);
         refreshIcons(main);
 
         getJson(tgPath)
@@ -2375,44 +2449,49 @@
       });
   }
 
-  function paintChannelsList(main) {
-    if (!main) main = qs('#mainContent');
-    if (!main) return;
-    var html = '<div class="split-view"><div class="split-list">';
+  function channelListItemHtml(c) {
+    var active = c.chat_id === selectedChannelId;
+    var title = c.title || 'Канал ' + c.chat_id;
+    var commentsLabel =
+      typeof c.comment_count === 'number' ? fmtNum(c.comment_count) + ' коммент.' : 'считаем…';
+    var unanswered =
+      typeof c.unanswered_count === 'number' && c.unanswered_count > 0
+        ? ' · без ответа: ' + fmtNum(c.unanswered_count)
+        : '';
+    var html =
+      '<button type="button" class="list-item list-item-channel' +
+      (active ? ' active' : '') +
+      '" data-cid="' +
+      esc(String(c.chat_id)) +
+      '">';
+    html += '<div class="list-item-row">';
+    html += channelAvatarHtml(c.avatar_url, title, 'list-avatar');
+    html += '<div class="list-item-body">';
+    html += '<div class="list-item-title">' + esc(title) + '</div>';
+    html +=
+      '<div class="list-item-sub">' +
+      esc(c.status === 'pending' ? 'Ожидает прав' : 'Активен') +
+      ' · ' +
+      esc(commentsLabel) +
+      esc(unanswered) +
+      '</div>';
+    html += '</div></div></button>';
+    return html;
+  }
+
+  function channelListHtml() {
     if (channelsCache.length === 0) {
-      html += '<p class="muted" style="padding:0.5rem">Каналы не подключены</p>';
-    } else {
-      channelsCache.forEach(function (c) {
-        var active = c.chat_id === selectedChannelId;
-        html +=
-          '<button type="button" class="list-item list-item-channel' +
-          (active ? ' active' : '') +
-          '" data-cid="' +
-          esc(String(c.chat_id)) +
-          '">';
-        var title = c.title || 'Канал ' + c.chat_id;
-        html += '<div class="list-item-row">';
-        html += channelAvatarHtml(c.avatar_url, title, 'list-avatar');
-        html += '<div class="list-item-body">';
-        html += '<div class="list-item-title">' + esc(title) + '</div>';
-        html +=
-          '<div class="list-item-sub">' +
-          esc(c.status === 'pending' ? 'Ожидает прав' : 'Активен') +
-          ' · ' +
-          esc(fmtNum(c.comment_count)) +
-          ' коммент.</div>';
-        html += '</div></div></button>';
-      });
+      return '<p class="muted" style="padding:0.5rem">Каналы не подключены</p>';
     }
-    html += '</div><div class="split-detail" id="channelDetail">';
-    if (!selectedChannelId) {
-      html += '<p class="muted">Выберите канал слева</p>';
-    } else {
-      html += '<div class="dash-loading muted">Загрузка…</div>';
-    }
-    html += '</div></div>';
-    main.innerHTML = html;
-    qsa('.list-item', main).forEach(function (btn) {
+    var html = '';
+    channelsCache.forEach(function (c) {
+      html += channelListItemHtml(c);
+    });
+    return html;
+  }
+
+  function bindChannelList(main) {
+    qsa('.list-item-channel', main).forEach(function (btn) {
       btn.addEventListener('click', function () {
         selectedChannelId = Number(btn.getAttribute('data-cid'));
         channelDetailTab = 'stats';
@@ -2428,6 +2507,31 @@
         loadChannelDetail(selectedChannelId);
       });
     });
+  }
+
+  function paintChannelsList(main, opts) {
+    if (!main) main = qs('#mainContent');
+    if (!main) return;
+    var keepDetail = Boolean(opts && opts.keepDetail && qs('#channelDetail', main));
+    if (keepDetail) {
+      var list = qs('.split-list', main);
+      if (list) {
+        list.innerHTML = channelListHtml();
+        bindChannelList(main);
+      }
+      return;
+    }
+    var html = '<div class="split-view"><div class="split-list">';
+    html += channelListHtml();
+    html += '</div><div class="split-detail" id="channelDetail">';
+    if (!selectedChannelId) {
+      html += '<p class="muted">Выберите канал слева</p>';
+    } else {
+      html += '<div class="dash-loading muted">Загрузка…</div>';
+    }
+    html += '</div></div>';
+    main.innerHTML = html;
+    bindChannelList(main);
     if (selectedChannelId) {
       loadChannelDetail(selectedChannelId);
     } else {
@@ -2435,30 +2539,70 @@
     }
   }
 
+  function applyChannelsPayload(data, light) {
+    channelsCache = (data && data.channels) || [];
+    channelsCacheLight = light;
+    if (selectedChannelId && !channelsCache.some(function (c) { return c.chat_id === selectedChannelId; })) {
+      selectedChannelId = null;
+    }
+  }
+
+  function scheduleChannelsMetaRetry(seq) {
+    if (channelsMetaRetryTimer) return;
+    channelsMetaRetryTimer = setTimeout(function () {
+      channelsMetaRetryTimer = null;
+      if (currentRoute !== 'channels' || seq !== channelsLoadSeq) return;
+      getJson('/channels')
+        .then(function (data) {
+          if (currentRoute !== 'channels' || seq !== channelsLoadSeq) return;
+          applyChannelsPayload(data, false);
+          paintChannelsList(qs('#mainContent'), { keepDetail: true });
+        })
+        .catch(function () {});
+    }, 1400);
+  }
+
   function renderChannels(forceReload) {
     var main = qs('#mainContent');
     if (!main) return;
-    if (forceReload !== false || !channelsCache.length || channelsCacheLight) {
-      main.innerHTML = skeletonPage();
-      getJson('/channels')
-        .then(function (data) {
-          if (currentRoute !== 'channels') return;
-          channelsCache = data.channels || [];
-          channelsCacheLight = false;
-          if (selectedChannelId && !channelsCache.some(function (c) { return c.chat_id === selectedChannelId; })) {
-            selectedChannelId = null;
-          }
-          paintChannelsList(main);
-        })
-        .catch(function (err) {
-          if (err && err.message === 'auth') return;
-          if (currentRoute !== 'channels') return;
-          main.innerHTML =
-            '<p class="muted">Ошибка: ' + esc(err.message || String(err)) + '</p>';
-        });
+    if (forceReload === false && channelsCache.length && !channelsCacheLight) {
+      paintChannelsList(main);
       return;
     }
-    paintChannelsList(main);
+    var seq = ++channelsLoadSeq;
+    if (!channelsCache.length || channelsCacheLight) {
+      if (!qs('.split-view', main)) {
+        main.innerHTML = skeletonPage();
+      }
+      getJson('/channels?summary=1')
+        .then(function (data) {
+          if (seq !== channelsLoadSeq || currentRoute !== 'channels') return;
+          if (!channelsCacheLight && channelsCache.length) return;
+          applyChannelsPayload(data, true);
+          paintChannelsList(main);
+        })
+        .catch(function () {});
+    } else if (!qs('.split-view', main)) {
+      main.innerHTML = skeletonPage();
+    }
+    getJson('/channels')
+      .then(function (data) {
+        if (seq !== channelsLoadSeq || currentRoute !== 'channels') return;
+        var keepDetail = Boolean(qs('#channelDetail .channel-detail-head', main));
+        applyChannelsPayload(data, false);
+        paintChannelsList(main, { keepDetail: keepDetail });
+        if (data && data.meta_pending) {
+          scheduleChannelsMetaRetry(seq);
+        }
+      })
+      .catch(function (err) {
+        if (err && err.message === 'auth') return;
+        if (seq !== channelsLoadSeq || currentRoute !== 'channels') return;
+        if (!qs('.split-view', main)) {
+          main.innerHTML =
+            '<p class="muted">Ошибка: ' + esc(err.message || String(err)) + '</p>';
+        }
+      });
   }
 
   function loadChannelAdminsTab(chatId, slot) {
@@ -2588,6 +2732,10 @@
             esc(fmtNum(ch.comment_count)) +
             '</div></div>';
           html +=
+            '<div class="stat-card"><div class="label">Без ответа</div><div class="value">' +
+            esc(fmtNum(ch.unanswered_count)) +
+            '</div></div>';
+          html +=
             '<div class="stat-card"><div class="label">Добавлен</div><div class="value text-sm">' +
             esc(ch.date_added || '—') +
             '</div></div>';
@@ -2603,6 +2751,13 @@
           html += renderChannelAntispamPanel(settings, channelAntispamEditing);
         }
         slot.innerHTML = html;
+        if (ch.meta_pending && channelDetailTab === 'stats' && channelDetailMetaRetryFor !== chatId) {
+          channelDetailMetaRetryFor = chatId;
+          setTimeout(function () {
+            if (currentRoute !== 'channels' || selectedChannelId !== chatId || channelDetailTab !== 'stats') return;
+            loadChannelDetail(chatId);
+          }, 1400);
+        }
         qsa('#chTabs .tab', slot).forEach(function (t) {
           t.addEventListener('click', function () {
             var nextTab = t.getAttribute('data-tab') || 'stats';
@@ -7102,7 +7257,7 @@
     var channelFilterNum = /^-?\d+$/.test(String(usersFilterChannel || ''))
       ? Number(usersFilterChannel)
       : null;
-    return usersCache.filter(function (u) {
+    var filtered = usersCache.filter(function (u) {
       if (usersFilterStatus === 'restricted' && !u.is_restricted) return false;
       if (usersFilterStatus === 'active' && u.is_restricted) return false;
       if (usersFilterStarted === 'started' && !u.started_bot) return false;
@@ -7130,6 +7285,16 @@
         .toLowerCase();
       return hay.indexOf(q) !== -1;
     });
+    filtered.sort(function (a, b) {
+      var au = (a.comment_stats && a.comment_stats.unanswered) || 0;
+      var bu = (b.comment_stats && b.comment_stats.unanswered) || 0;
+      if (bu !== au) return bu - au;
+      var at = (a.comment_stats && a.comment_stats.last_comment_at) || '';
+      var bt = (b.comment_stats && b.comment_stats.last_comment_at) || '';
+      if (at !== bt) return bt.localeCompare(at);
+      return String(a.name || '').localeCompare(String(b.name || ''), 'ru');
+    });
+    return filtered;
   }
 
   function usersChannelFilterOptionsHtml() {
@@ -7183,11 +7348,28 @@
         '" data-user-id="' +
         esc(String(u.user_id)) +
         '">';
+      var stats = u.comment_stats || {};
       html += '<div class="user-list-head user-list-head-clean">';
       html += '<div class="user-list-identity">';
       html += '<div class="user-list-name">' + esc(u.name || 'Без имени') + '</div>';
+      html += '<div class="user-list-sub mono">ID ' + esc(String(u.user_id)) + '</div>';
+      html += '</div>';
+      html += '<div class="user-list-flags">';
+      if (u.is_restricted) {
+        html += '<span class="badge badge-danger">Ограничен</span>';
+      }
+      html += '<span class="badge badge-muted">' + esc(userRoleLabel(u.role)) + '</span>';
       html += '</div>';
       html += '</div>';
+      html +=
+        '<div class="user-list-stats">' +
+        esc(String(stats.total || 0)) +
+        ' комм. · ответов ' +
+        esc(String(stats.answered || 0)) +
+        ' · без ответа ' +
+        esc(String(stats.unanswered || 0)) +
+        (u.started_bot ? ' · бот запущен' : ' · бот не запускал') +
+        '</div>';
       html += '<div class="user-list-channels">';
       if (!channels.length) {
         html += '<span class="user-channel-tag user-channel-tag-empty">Не привязан к каналу</span>';
@@ -7519,7 +7701,11 @@
         html += '<select id="usersStartedFilter" class="select"><option value="all"' + (usersFilterStarted === 'all' ? ' selected' : '') + '>Все (старт бота)</option><option value="started"' + (usersFilterStarted === 'started' ? ' selected' : '') + '>Бот запускали</option><option value="not_started"' + (usersFilterStarted === 'not_started' ? ' selected' : '') + '>Бот не запускали</option></select>';
         html += '<select id="usersChannelFilter" class="select">' + usersChannelFilterOptionsHtml() + '</select>';
         html += '</div>';
-        html += '<div class="text-sm text-secondary">Всего: ' + esc(String(usersCache.length)) + ', в выдаче: ' + esc(String(filtered.length)) + '</div>';
+        var unansweredUsers = usersCache.filter(function (u) {
+          return u.comment_stats && u.comment_stats.unanswered > 0;
+        }).length;
+        var restrictedUsers = usersCache.filter(function (u) { return u.is_restricted; }).length;
+        html += '<div class="text-sm text-secondary">Всего: ' + esc(String(usersCache.length)) + ', в выдаче: ' + esc(String(filtered.length)) + ' · с комментариями без ответа: ' + esc(String(unansweredUsers)) + ' · ограничены: ' + esc(String(restrictedUsers)) + '</div>';
         html += '</div>';
         html += '<div class="panel panel-flush users-split">';
         html += '<aside class="users-list-pane"><div id="usersListHost" class="users-list-host">' + usersListHtml(filtered) + '</div></aside>';
