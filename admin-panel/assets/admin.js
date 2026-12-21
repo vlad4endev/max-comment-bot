@@ -103,7 +103,7 @@
     comments: {
       title: 'Комментарии',
       group: 'Контент',
-      desc: 'Просмотр и удаление комментариев по каналам.',
+      desc: 'Отвечайте подписчикам, ищите и модерируйте комментарии по каналам.',
     },
     autoposts: {
       title: 'Автопостинг',
@@ -1704,7 +1704,7 @@
   function scheduleDashRefresh() {
     clearDashTimer();
     dashRefreshTimer = window.setInterval(function () {
-      if (currentRoute === 'dashboard') {
+      if (currentRoute === 'dashboard' && !document.hidden) {
         renderDashboard(false);
       }
     }, 60000);
@@ -7174,7 +7174,7 @@
   function commentInboxItemHtml(c) {
     var answered = !!(c.reply && c.reply.text);
     var user = { name: c.username, user_id: c.user_id, avatar_url: c.avatar_url };
-    var html = '<article class="inbox-item' + (answered ? '' : ' inbox-item--pending') + '">';
+    var html = '<article class="inbox-item' + (answered ? '' : ' inbox-item--pending') + '" data-comment-id="' + esc(c.comment_id) + '">';
     html += userAvatarHtml(user, 'inbox-avatar');
     html += '<div class="inbox-main">';
     html += '<div class="inbox-head"><button type="button" class="inbox-author" data-open-user="' + esc(String(c.user_id)) + '">' +
@@ -7193,6 +7193,15 @@
         esc(c.reply.admin_name || 'Ответ канала') +
         (c.reply.timestamp ? ' · ' + esc(formatRelativeTime(c.reply.timestamp)) : '') + '</div>' +
         '<p>' + esc(c.reply.text) + '</p></div>';
+    }
+    if (!answered) {
+      html += '<div class="inbox-reply-bar"><button type="button" class="btn btn-primary btn-sm" data-reply-open="' + esc(c.comment_id) +
+        '"><i data-lucide="reply"></i>Ответить</button></div>';
+      html += '<form class="inbox-reply-form hidden" data-reply-form="' + esc(c.comment_id) + '">' +
+        '<textarea class="input" rows="3" maxlength="4000" placeholder="Ответ от имени канала. Автор получит уведомление."></textarea>' +
+        '<div class="inbox-reply-form-actions"><span class="inbox-reply-hint">Ctrl + Enter — отправить</span>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-reply-cancel>Отмена</button>' +
+        '<button type="submit" class="btn btn-primary btn-sm">Отправить</button></div></form>';
     }
     html += '</div>';
     html += '<div class="inbox-actions"><button type="button" class="icon-btn icon-btn--danger" title="Удалить комментарий" aria-label="Удалить комментарий" data-del-com="' +
@@ -7272,6 +7281,117 @@
     });
   }
 
+  function bindInboxReplies(host, list, counts) {
+    var byId = {};
+    list.forEach(function (c) {
+      byId[c.comment_id] = c;
+    });
+    qsa('[data-reply-open]', host).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var id = b.getAttribute('data-reply-open');
+        var form = qs('[data-reply-form="' + id + '"]', host);
+        if (!form) return;
+        form.classList.remove('hidden');
+        b.parentNode.classList.add('hidden');
+        var ta = qs('textarea', form);
+        if (ta) ta.focus();
+      });
+    });
+    qsa('[data-reply-form]', host).forEach(function (form) {
+      var id = form.getAttribute('data-reply-form');
+      var ta = qs('textarea', form);
+      var submitBtn = qs('button[type="submit"]', form);
+      qs('[data-reply-cancel]', form).addEventListener('click', function () {
+        form.classList.add('hidden');
+        var bar = qs('[data-reply-open="' + id + '"]', host);
+        if (bar) bar.parentNode.classList.remove('hidden');
+      });
+      ta.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          form.requestSubmit ? form.requestSubmit() : submitBtn.click();
+        } else if (e.key === 'Escape') {
+          qs('[data-reply-cancel]', form).click();
+        }
+      });
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var text = (ta.value || '').trim();
+        if (!text) {
+          ta.focus();
+          return;
+        }
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Отправка…';
+        postJson('/comments/reply', { comment_id: id, text: text })
+          .then(function (res) {
+            var c = byId[id];
+            if (c) c.reply = res.reply || { text: text, timestamp: new Date().toISOString(), admin_name: 'Администратор' };
+            showToast('Ответ отправлен — автор получит уведомление', 'success');
+            if (counts) {
+              counts.answered = (counts.answered || 0) + 1;
+              counts.pending = Math.max(0, (counts.pending || 0) - 1);
+              var tabs = qs('#com_tabs');
+              if (tabs) {
+                tabs.innerHTML = commentStatusTabsHtml(counts);
+                bindCommentStatusTabs(tabs);
+              }
+            }
+            var item = qs('[data-comment-id="' + id + '"]', host);
+            if (item && c) {
+              if (commentsStatusFilter === 'pending') {
+                item.classList.add('is-leaving');
+                setTimeout(function () {
+                  item.remove();
+                  if (!qs('.inbox-item', host)) {
+                    host.innerHTML = emptyState('check-circle-2', 'Всё отвечено', 'В этом канале нет комментариев, ожидающих ответа.');
+                    refreshIcons(host);
+                  }
+                }, 260);
+              } else {
+                var tmp = document.createElement('div');
+                tmp.innerHTML = commentInboxItemHtml(c);
+                var fresh = tmp.firstChild;
+                item.replaceWith(fresh);
+                refreshIcons(fresh);
+                bindInboxItemCommon(fresh);
+              }
+            }
+            loadNavCounts();
+          })
+          .catch(function (err) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Отправить';
+            showToast(err.message || 'Не удалось отправить ответ', 'error');
+          });
+      });
+    });
+  }
+
+  function bindInboxItemCommon(root) {
+    qsa('[data-open-user]', root).forEach(function (b) {
+      b.addEventListener('click', function () {
+        openUserCard(b.getAttribute('data-open-user'));
+      });
+    });
+    qsa('[data-del-com]', root).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var id = b.getAttribute('data-del-com');
+        showConfirm('Удалить комментарий?', 'Комментарий будет удалён из базы без возможности восстановления.', function () {
+          postJson('/comments/delete', { comment_id: id })
+            .then(function () {
+              showToast('Комментарий удалён', 'success');
+              loadCommentsList();
+              loadNavCounts();
+            })
+            .catch(function (e) {
+              showToast(e.message || 'Ошибка', 'error');
+            });
+        });
+      });
+    });
+  }
+
   function loadCommentsList() {
     var host = qs('#com_list');
     if (!host || !commentsChatId) return;
@@ -7306,27 +7426,8 @@
           });
         }
         host.innerHTML = html;
-        qsa('[data-open-user]', host).forEach(function (b) {
-          b.addEventListener('click', function () {
-            selectedUserId = Number(b.getAttribute('data-open-user'));
-            navigate('users');
-          });
-        });
-        qsa('[data-del-com]', host).forEach(function (b) {
-          b.addEventListener('click', function () {
-            var id = b.getAttribute('data-del-com');
-            showConfirm('Удалить комментарий?', 'Комментарий будет удалён из базы без возможности восстановления.', function () {
-              postJson('/comments/delete', { comment_id: id })
-                .then(function () {
-                  showToast('Комментарий удалён', 'success');
-                  loadCommentsList();
-                })
-                .catch(function (e) {
-                  showToast(e.message || 'Ошибка', 'error');
-                });
-            });
-          });
-        });
+        bindInboxReplies(host, list, data.counts);
+        bindInboxItemCommon(host);
         refreshIcons(host);
       })
       .catch(function (e) {
@@ -7726,12 +7827,30 @@
     });
   }
 
+  function openUserCard(userId) {
+    selectedUserId = Number(userId);
+    usersFilterQuery = '';
+    usersFilterStatus = 'all';
+    usersFilterStarted = 'all';
+    usersFilterChannel = 'all';
+    navigate('users');
+  }
+
+  function ensureSelectedUserVisible(filtered) {
+    var visible = filtered.some(function (u) { return u.user_id === selectedUserId; });
+    if (visible) return false;
+    selectedUserId = filtered.length ? filtered[0].user_id : null;
+    return true;
+  }
+
   function refreshUsersList(main) {
     var filtered = filterUsersList();
+    var changed = ensureSelectedUserVisible(filtered);
     var listHost = qs('#usersListHost', main);
     if (listHost) listHost.innerHTML = usersListHtml(filtered);
     var count = qs('.users-toolbar-count strong', main);
     if (count) count.textContent = fmtNum(filtered.length);
+    if (changed) renderUserDetail(selectedUserId);
   }
 
   function bindUsersPageEvents() {
@@ -7795,6 +7914,7 @@
           selectedUserId = usersCache.length ? usersCache[0].user_id : null;
         }
         var filtered = filterUsersList();
+        ensureSelectedUserVisible(filtered);
         var html = '<section class="users-page">';
         var unansweredUsers = usersCache.filter(function (u) {
           return u.comment_stats && u.comment_stats.unanswered > 0;
@@ -8922,7 +9042,7 @@
       var auto = qs('#log_auto', main);
       if (!auto || !auto.checked) return;
       logsRefreshTimer = window.setInterval(function () {
-        if (currentRoute === 'logs') {
+        if (currentRoute === 'logs' && !document.hidden) {
           run(true);
           loadChainTransferPanel(main);
           loadUserIncidents(main);
@@ -9811,6 +9931,264 @@
       });
   }
 
+  var navCountsTimer = null;
+
+  function setNavCount(route, n, tone) {
+    var btn = qs('#sidebarNav .nav-item[data-route="' + route + '"]');
+    if (!btn) return;
+    var badge = qs('.nav-count', btn);
+    if (!n) {
+      if (badge) badge.remove();
+      return;
+    }
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = 'nav-count' + (tone ? ' nav-count--' + tone : '');
+      btn.appendChild(badge);
+    }
+    badge.textContent = n > 999 ? '999+' : String(n);
+    btn.setAttribute('title', route === 'comments' ? 'Ждут ответа: ' + n : 'Без прав администратора: ' + n);
+  }
+
+  function loadNavCounts() {
+    if (document.hidden) return;
+    getJson('/nav-counts', { ignoreRouteAbort: true })
+      .then(function (c) {
+        setNavCount('comments', Number(c.unanswered_comments) || 0, 'warn');
+        setNavCount('channels', Number(c.channels_pending) || 0, 'danger');
+      })
+      .catch(function () {
+        /* бейджи — вспомогательные */
+      });
+  }
+
+  function startNavCounts() {
+    loadNavCounts();
+    if (navCountsTimer) window.clearInterval(navCountsTimer);
+    navCountsTimer = window.setInterval(loadNavCounts, 60000);
+  }
+
+  var cmdk = { open: false, items: [], filtered: [], active: 0, users: null, loadingUsers: false };
+
+  function cmdkBaseItems() {
+    var items = [];
+    NAV.forEach(function (g) {
+      g.items.forEach(function (it) {
+        items.push({ kind: 'route', id: it.id, icon: it.icon, title: it.label, sub: g.group });
+      });
+    });
+    items.push({ kind: 'action', id: 'comments-pending', icon: 'message-circle-warning', title: 'Комментарии без ответа', sub: 'Быстрое действие' });
+    items.push({ kind: 'action', id: 'users-restricted', icon: 'user-x', title: 'Ограниченные пользователи', sub: 'Быстрое действие' });
+    (channelsCache || []).forEach(function (c) {
+      items.push({ kind: 'channel', id: c.chat_id, icon: 'radio', title: c.title || 'Канал ' + c.chat_id, sub: 'Канал' });
+    });
+    (cmdk.users || usersCache || []).forEach(function (u) {
+      items.push({
+        kind: 'user',
+        id: u.user_id,
+        icon: 'user',
+        title: u.name || u.username || 'Пользователь ' + u.user_id,
+        sub: 'Пользователь · ID ' + u.user_id,
+        extra: String(u.user_id) + ' ' + (u.username || ''),
+      });
+    });
+    return items;
+  }
+
+  var LAYOUT_EN = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`";
+  var LAYOUT_RU = 'йцукенгшщзхъфывапролджэячсмитьбюё';
+
+  function switchLayout(q) {
+    var out = '';
+    for (var i = 0; i < q.length; i++) {
+      var ch = q.charAt(i);
+      var en = LAYOUT_EN.indexOf(ch);
+      var ru = LAYOUT_RU.indexOf(ch);
+      out += en !== -1 ? LAYOUT_RU.charAt(en) : ru !== -1 ? LAYOUT_EN.charAt(ru) : ch;
+    }
+    return out;
+  }
+
+  function cmdkScore(it, q) {
+    var title = it.title.toLowerCase();
+    if (title.indexOf(q) === 0) return 0;
+    if (title.split(/[^0-9a-zа-яё]+/i).some(function (w) { return w.indexOf(q) === 0; })) return 1;
+    if (title.indexOf(q) !== -1) return 2;
+    if ((it.sub + ' ' + (it.extra || '')).toLowerCase().indexOf(q) !== -1) return 3;
+    return -1;
+  }
+
+  function cmdkFilter(q) {
+    q = String(q || '').trim().toLowerCase();
+    var all = cmdk.items;
+    if (!q) {
+      cmdk.filtered = all.filter(function (it) { return it.kind === 'route' || it.kind === 'action'; });
+    } else {
+      var alt = switchLayout(q);
+      cmdk.filtered = all
+        .map(function (it, i) {
+          var score = cmdkScore(it, q);
+          if (score < 0 && alt !== q) {
+            var altScore = cmdkScore(it, alt);
+            if (altScore >= 0) score = altScore + 4;
+          }
+          return { it: it, score: score, i: i };
+        })
+        .filter(function (x) { return x.score >= 0; })
+        .sort(function (a, b) { return a.score - b.score || a.i - b.i; })
+        .slice(0, 40)
+        .map(function (x) { return x.it; });
+    }
+    cmdk.active = 0;
+    cmdkRenderList();
+  }
+
+  function cmdkRenderList() {
+    var list = qs('#cmdkList');
+    if (!list) return;
+    if (!cmdk.filtered.length) {
+      list.innerHTML = '<div class="cmdk-empty">Ничего не найдено</div>';
+      return;
+    }
+    list.innerHTML = cmdk.filtered
+      .map(function (it, i) {
+        return (
+          '<button type="button" class="cmdk-item' + (i === cmdk.active ? ' active' : '') + '" data-idx="' + i + '">' +
+          '<i data-lucide="' + esc(it.icon) + '"></i><span class="cmdk-item-title">' + esc(it.title) + '</span>' +
+          '<span class="cmdk-item-sub">' + esc(it.sub) + '</span></button>'
+        );
+      })
+      .join('');
+    refreshIcons(list);
+    var act = qs('.cmdk-item.active', list);
+    if (act && act.scrollIntoView) act.scrollIntoView({ block: 'nearest' });
+  }
+
+  function cmdkRun(it) {
+    closeCmdk();
+    if (!it) return;
+    if (it.kind === 'route') {
+      navigate(it.id);
+    } else if (it.kind === 'channel') {
+      selectedChannelId = Number(it.id);
+      navigate('channels');
+    } else if (it.kind === 'user') {
+      openUserCard(it.id);
+    } else if (it.id === 'comments-pending') {
+      openCommentsFor(null, 'pending');
+    } else if (it.id === 'users-restricted') {
+      usersFilterStatus = 'restricted';
+      navigate('users');
+    }
+    closeSidebarMobile();
+  }
+
+  function openCmdk() {
+    if (cmdk.open) return;
+    cmdk.open = true;
+    var root = document.createElement('div');
+    root.id = 'cmdkRoot';
+    root.className = 'cmdk-backdrop';
+    root.innerHTML =
+      '<div class="cmdk" role="dialog" aria-modal="true" aria-label="Быстрый переход">' +
+      '<div class="cmdk-input-row"><i data-lucide="search"></i><input id="cmdkInput" class="cmdk-input" placeholder="Раздел, канал или пользователь…" autocomplete="off" />' +
+      '<kbd>Esc</kbd></div><div id="cmdkList" class="cmdk-list"></div>' +
+      '<div class="cmdk-foot"><span><kbd>↑</kbd><kbd>↓</kbd> выбор</span><span><kbd>Enter</kbd> открыть</span></div></div>';
+    document.body.appendChild(root);
+    refreshIcons(root);
+    cmdk.items = cmdkBaseItems();
+    var input = qs('#cmdkInput');
+    cmdkFilter('');
+    input.focus();
+    input.addEventListener('input', function () {
+      cmdkFilter(input.value);
+    });
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        var n = cmdk.filtered.length;
+        if (!n) return;
+        cmdk.active = (cmdk.active + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+        cmdkRenderList();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        cmdkRun(cmdk.filtered[cmdk.active]);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeCmdk();
+      }
+    });
+    root.addEventListener('mousedown', function (e) {
+      if (e.target === root) closeCmdk();
+    });
+    qs('#cmdkList').addEventListener('click', function (e) {
+      var b = e.target.closest('.cmdk-item');
+      if (b) cmdkRun(cmdk.filtered[Number(b.getAttribute('data-idx'))]);
+    });
+    if (!channelsCache || !channelsCache.length) {
+      getJson('/channels?summary=1', { ignoreRouteAbort: true })
+        .then(function (d) {
+          channelsCache = d.channels || [];
+          channelsCacheLight = true;
+          if (!cmdk.open) return;
+          cmdk.items = cmdkBaseItems();
+          cmdkFilter(input.value);
+        })
+        .catch(function () {});
+    }
+    if (!cmdk.users && !(usersCache && usersCache.length) && !cmdk.loadingUsers) {
+      cmdk.loadingUsers = true;
+      getJson('/users', { ignoreRouteAbort: true })
+        .then(function (d) {
+          cmdk.users = (d && d.users) || [];
+          if (!cmdk.open) return;
+          cmdk.items = cmdkBaseItems();
+          cmdkFilter(input.value);
+        })
+        .catch(function () {})
+        .then(function () {
+          cmdk.loadingUsers = false;
+        });
+    }
+  }
+
+  function closeCmdk() {
+    cmdk.open = false;
+    var root = qs('#cmdkRoot');
+    if (root) root.remove();
+  }
+
+  function isTypingTarget(el) {
+    if (!el) return false;
+    var tag = el.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+  }
+
+  function bindGlobalShortcuts() {
+    document.addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K' || e.key === 'л' || e.key === 'Л')) {
+        e.preventDefault();
+        if (cmdk.open) closeCmdk();
+        else openCmdk();
+        return;
+      }
+      if (e.key === '/' && !cmdk.open && !isTypingTarget(document.activeElement) && !qs('#modalRoot .modal')) {
+        var search = qs('#com_q') || qs('#usersSearch');
+        if (search) {
+          e.preventDefault();
+          search.focus();
+        }
+      }
+    });
+    var trigger = qs('#cmdkOpen');
+    if (trigger) trigger.addEventListener('click', openCmdk);
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) return;
+      loadNavCounts();
+      if (currentRoute === 'dashboard') renderDashboard(false);
+    });
+  }
+
   function boot() {
     function startShell() {
       var app = qs('#app');
@@ -9828,6 +10206,8 @@
         });
       }
       loadBotStatus();
+      startNavCounts();
+      bindGlobalShortcuts();
       var sidebarToggle = qs('#sidebarToggle');
       var sidebarOverlay = qs('#sidebarOverlay');
       if (sidebarToggle) {
