@@ -51,7 +51,12 @@ import { flowProcessor } from './services/flowProcessor'
 import { integrationsStore } from './services/integrationsStore'
 import { startAutopostScheduler } from './services/autopostScheduler'
 import { startChannelImportWorker } from './services/channelImportService'
-import { ensureAdminPanelStateLoaded, listTgChainsSync, listVkChainsSync } from './api/adminPanelState'
+import {
+  ensureAdminPanelStateLoaded,
+  listTgChainsSync,
+  listVkChainsSync,
+  rolloverDailyChainCounters,
+} from './api/adminPanelState'
 import { repairLegacyMiniappTgChains } from './services/channelLinkService'
 import { backfillPostCommentMappingsFromForwarded } from './services/postCommentMappingStore'
 import { bootstrapCommentSyncOnStartup } from './services/commentSyncDiagnostics'
@@ -206,6 +211,15 @@ async function main(): Promise<void> {
   startTelegramProxyWatchdog()
   await integrationsStore.load()
   await ensureAdminPanelStateLoaded()
+  // Суточные счётчики «Сегодня / Ошибок» на дашборде копились с момента создания
+  // связки (75k+ «ошибок» = эпоха вечных ретраев). Теперь сбрасываем при смене даты.
+  await rolloverDailyChainCounters()
+  const countersRolloverTimer = setInterval(() => {
+    void rolloverDailyChainCounters().catch((err: unknown) => {
+      logger.warn('rolloverDailyChainCounters failed', { err })
+    })
+  }, 30 * 60_000)
+  countersRolloverTimer.unref?.()
   await repairLegacyMiniappTgChains()
   const forwardCommentsRepaired = await repairMiniappChainsForwardComments()
   if (forwardCommentsRepaired > 0) {
