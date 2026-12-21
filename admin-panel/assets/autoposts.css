@@ -1893,3 +1893,130 @@ body.ap-modal-open .sidebar {
 .ap-advanced[open] summary {
   margin-bottom: 0.75rem;
 }
+
+/* --- Next-slot preview, drafts, history (2026-12-21 UX overhaul) --- */
+
+.ap-next-slot {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0.6rem 0 0.25rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--ap-border);
+  border-radius: 10px;
+  background: var(--accent-muted);
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.ap-next-slot:empty {
+  display: none;
+}
+
+.ap-next-slot i,
+.ap-next-slot svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: var(--ap-accent);
+}
+
+.ap-next-slot.warn {
+  border-color: rgba(217, 119, 6, 0.45);
+  background: rgba(217, 119, 6, 0.08);
+  color: var(--warning);
+}
+
+.ap-next-slot.warn i,
+.ap-next-slot.warn svg {
+  color: var(--warning);
+}
+
+.ap-tz-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+
+.ap-tz-row .ap-tz-label {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.ap-tz-row .select {
+  max-width: 240px;
+}
+
+.ap-draft-badge {
+  display: inline-block;
+  margin-left: 0.35rem;
+  padding: 0.05rem 0.35rem;
+  border-radius: 4px;
+  background: rgba(107, 114, 128, 0.16);
+  color: var(--text-muted);
+  font-size: 0.62rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ap-upcoming-hint {
+  margin: -0.35rem 0 0.5rem 3.4rem;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.ap-sent-count {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.ap-history {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.ap-history-row {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  align-items: baseline;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid var(--ap-border);
+  border-radius: 8px;
+  font-size: 0.78rem;
+}
+
+.ap-history-icon {
+  font-size: 0.85rem;
+}
+
+.ap-history-status {
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.ap-history-failed .ap-history-status {
+  color: var(--danger);
+}
+
+.ap-history-msg {
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ap-history-time {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}

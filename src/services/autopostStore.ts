@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { getPostsDb, type PostPlatform } from '../db/postsDatabase'
-import { isAutopostDue } from './autopostSchedule'
+import { isAutopostDue, zonedParts } from './autopostSchedule'
 
 export type AutopostStatus = 'draft' | 'active' | 'sent' | 'paused' | 'failed'
 export type AutopostScheduleType = 'once' | 'recurring'
@@ -480,6 +480,33 @@ export function logPostPublish(input: {
     )
 }
 
+export interface AutopostPublishLogEntry {
+  id: number
+  status: 'success' | 'failed' | 'skipped'
+  message: string | null
+  created_at: string
+}
+
+export function listAutopostPublishLog(autopostId: string, limit = 20): AutopostPublishLogEntry[] {
+  const rows = getPostsDb()
+    .prepare(
+      `SELECT id, status, message, created_at FROM post_publish_log
+       WHERE autopost_id = ? ORDER BY id DESC LIMIT ?`,
+    )
+    .all(autopostId, Math.min(Math.max(limit, 1), 100)) as Array<{
+    id: number
+    status: string
+    message: string | null
+    created_at: string
+  }>
+  return rows.map((r) => ({
+    id: r.id,
+    status: r.status === 'success' || r.status === 'failed' || r.status === 'skipped' ? r.status : 'skipped',
+    message: r.message,
+    created_at: r.created_at,
+  }))
+}
+
 export function listAutoposts(): AutopostRecord[] {
   const rows = getPostsDb()
     .prepare('SELECT * FROM autoposts ORDER BY scheduled_at ASC')
@@ -586,9 +613,10 @@ export function computeAutopostStats(
     const ref = p.last_sent_at || p.scheduled_at
     const d = new Date(ref)
     if (Number.isNaN(d.getTime())) continue
-    let day = d.getDay()
-    day = day === 0 ? 6 : day - 1
-    const hour = d.getHours()
+    // Час/день берём в часовом поясе поста, а не сервера (сервер часто в UTC).
+    const parts = zonedParts(d, p.timezone || 'Europe/Moscow')
+    const day = parts.weekday === 0 ? 6 : parts.weekday - 1
+    const hour = parts.hour
     let col = heatHours.findIndex((h) => Math.abs(h - hour) <= 1)
     if (col < 0) col = 2
     heatmap[day][col] += p.sent_count

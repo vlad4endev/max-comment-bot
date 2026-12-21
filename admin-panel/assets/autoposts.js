@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var AP_UI_BUILD = '20260912-ap-ux';
+  var AP_UI_BUILD = '20261221-ap-ux2';
   var AP_TAG_COLORS = ['#7F77DD', '#1D9E75', '#BA7517', '#3B82F6', '#EC4899', '#EF4444', '#6B7280', '#EAB308'];
   var AP_DEFAULT_TZ = (typeof Intl !== 'undefined' && Intl.DateTimeFormat)
     ? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Moscow')
@@ -203,6 +203,19 @@
     if (!Number.isFinite(t)) return '—';
     return new Date(t).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
   }
+  function fmtTimeTz(iso, tz) {
+    if (!iso) return '—';
+    var t = Date.parse(iso);
+    if (!Number.isFinite(t)) return '—';
+    try {
+      return new Date(t).toLocaleTimeString('ru-RU', {
+        timeZone: tz || AP_DEFAULT_TZ,
+        hour: '2-digit', minute: '2-digit',
+      });
+    } catch (_e) {
+      return fmtTime(iso);
+    }
+  }
   function fmtDateTime(iso) {
     if (!iso) return '—';
     var t = Date.parse(iso);
@@ -231,26 +244,152 @@
       timeZone: tz || AP_DEFAULT_TZ,
       year: 'numeric', month: '2-digit', day: '2-digit',
       hour: '2-digit', minute: '2-digit', hour12: false,
+      weekday: 'short',
     });
     var map = {};
     fmt.formatToParts(d).forEach(function (p) { map[p.type] = p.value; });
+    var wdMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
     return {
       date: (map.year || '') + '-' + (map.month || '') + '-' + (map.day || ''),
-      time: (map.hour || '12') + ':' + (map.minute || '00'),
+      time: (map.hour === '24' ? '00' : (map.hour || '00')) + ':' + (map.minute || '00'),
+      weekday: wdMap[map.weekday] != null ? wdMap[map.weekday] : 0,
     };
+  }
+  function parseYmdParts(s) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '').trim());
+    if (!m) return null;
+    return { y: Number(m[1]), m: Number(m[2]), d: Number(m[3]) };
+  }
+  function weekdayOfYmd(ymd) {
+    var p = parseYmdParts(ymd);
+    if (!p) return 0;
+    return new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay();
+  }
+  function addDaysToYmd(ymd, days) {
+    var p = parseYmdParts(ymd);
+    if (!p) return null;
+    var t = new Date(Date.UTC(p.y, p.m - 1, p.d) + days * 86_400_000);
+    return t.toISOString().slice(0, 10);
+  }
+  function fmtYmdHuman(ymd, tz) {
+    var p = parseYmdParts(ymd);
+    if (!p) return ymd;
+    var months = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+    var now = partsInZone(new Date().toISOString(), tz || AP_DEFAULT_TZ);
+    var today = now ? now.date : '';
+    var tomorrow = today ? addDaysToYmd(today, 1) : '';
+    if (ymd === today) return 'сегодня';
+    if (ymd === tomorrow) return 'завтра';
+    return p.d + ' ' + months[p.m - 1];
+  }
+  function timeToMinutes(t) {
+    var m = /^(\d{1,2}):(\d{2})$/.exec(String(t || ''));
+    if (!m) return null;
+    return Number(m[1]) * 60 + Number(m[2]);
+  }
+  function minutesOfDayInWindow(minutes, from, to) {
+    if (!from || !to) return true;
+    var f = timeToMinutes(from);
+    var tt = timeToMinutes(to);
+    if (f == null || tt == null) return true;
+    if (f === tt) return true;
+    if (f < tt) return minutes >= f && minutes < tt;
+    return minutes >= f || minutes < tt;
+  }
+
+  /**
+   * Клиентский расчёт ближайшей публикации для подсказки в редакторе.
+   * Сервер остаётся источником истины — это только предпросмотр.
+   */
+  function nextSlotPreview(st) {
+    var tz = st.timezone || AP_DEFAULT_TZ;
+    var now = new Date();
+    var nowParts = partsInZone(now.toISOString(), tz);
+    if (!nowParts) return null;
+    var windowFrom = st.hoursFrom || '';
+    var windowTo = st.hoursTo || '';
+
+    if (st.scheduleType === 'once') {
+      if (!st.onceDate || !st.onceTime) return null;
+      var onceMinutes = timeToMinutes(st.onceTime);
+      if (onceMinutes == null) return null;
+      var inWindow = minutesOfDayInWindow(onceMinutes, windowFrom, windowTo);
+      var past = st.onceDate < nowParts.date ||
+        (st.onceDate === nowParts.date && onceMinutes <= timeToMinutes(nowParts.time));
+      var label = fmtYmdHuman(st.onceDate, tz) + ' в ' + st.onceTime;
+      if (st.onceDate < nowParts.date) {
+        return { text: label + ' — время уже прошло, публикация уйдёт сразу после сохранения', warn: true };
+      }
+      if (!inWindow) {
+        return { text: label + ' — время вне разрешённого окна часов', warn: true };
+      }
+      return { text: label, warn: past };
+    }
+
+    if (st.scheduleType === 'interval') {
+      var hours = Number(st.intervalHours);
+      if (!Number.isFinite(hours) || hours <= 0) return null;
+      if (st.endDate && st.endDate < nowParts.date) {
+        return { text: 'Серия завершена: дата окончания уже прошла', warn: true };
+      }
+      var cand = new Date(now.getTime() + hours * 3_600_000);
+      if (st.startDate) {
+        var startDay = parseYmdParts(st.startDate);
+        if (startDay) {
+          var startUtc = Date.UTC(startDay.y, startDay.m - 1, startDay.d, 21, 0);
+          // грубая проверка: начало серии ещё не наступило (в сутках ~24 ч)
+          if (cand.getTime() < startUtc - 24 * 3_600_000) {
+            return { text: 'Серия начнётся ' + fmtYmdHuman(st.startDate, tz) + ', затем каждые ' + hours + ' ч' };
+          }
+        }
+      }
+      return {
+        text: 'первая публикация ≈ ' + fmtDateTimeTz(cand.toISOString(), tz) +
+          ', затем каждые ' + hours + ' ч',
+      };
+    }
+
+    // daily / weekly
+    var times = (st.dailyTimes && st.dailyTimes.length ? st.dailyTimes.slice() : ['09:00'])
+      .filter(function (t) {
+        var min = timeToMinutes(t);
+        return min != null && minutesOfDayInWindow(min, windowFrom, windowTo);
+      })
+      .sort();
+    if (!times.length) {
+      return { text: 'Все времена вне разрешённого окна часов', warn: true };
+    }
+    if (st.endDate && st.endDate < nowParts.date) {
+      return { text: 'Серия завершена: дата окончания уже прошла', warn: true };
+    }
+    var allowedDays = st.scheduleType === 'weekly'
+      ? (st.weekdays && st.weekdays.length ? st.weekdays.slice() : [])
+      : [0, 1, 2, 3, 4, 5, 6];
+    if (st.scheduleType === 'weekly' && !allowedDays.length) {
+      return null;
+    }
+    var nowMinutes = timeToMinutes(nowParts.time) || 0;
+    for (var offset = 0; offset <= 370; offset++) {
+      var day = addDaysToYmd(nowParts.date, offset);
+      if (!day) return null;
+      if (st.startDate && day < st.startDate) continue;
+      if (st.endDate && day > st.endDate) {
+        return { text: 'Серия завершена: последний день ' + fmtYmdHuman(st.endDate, tz), warn: true };
+      }
+      if (allowedDays.indexOf(weekdayOfYmd(day)) < 0) continue;
+      for (var ti = 0; ti < times.length; ti++) {
+        if (offset === 0 && (timeToMinutes(times[ti]) || 0) <= nowMinutes) continue;
+        var when = (offset === 0 ? 'сегодня' : (offset === 1 ? 'завтра' : fmtYmdHuman(day, tz)));
+        return { text: when + ' в ' + times[ti] };
+      }
+    }
+    return null;
   }
   function fmtDateInput(d) {
     var y = d.getFullYear();
     var m = String(d.getMonth() + 1).padStart(2, '0');
     var day = String(d.getDate()).padStart(2, '0');
     return y + '-' + m + '-' + day;
-  }
-  function isToday(iso) {
-    var t = Date.parse(iso);
-    if (!Number.isFinite(t)) return false;
-    var d = new Date(t);
-    var now = new Date();
-    return d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
   }
   function isOverdue(p) {
     if (!p || p.status !== 'active') return false;
@@ -314,6 +453,7 @@
   function toast(msg, type) {
     if (window.AdminShell && window.AdminShell.showToast) {
       window.AdminShell.showToast(msg, type);
+      return;
     }
     var root = qs('#toastRoot');
     if (!root) return;
@@ -629,19 +769,27 @@
       var parts = partsInZone(p.scheduled_at, p.timezone || AP_DEFAULT_TZ);
       if (parts && parts.date !== lastDay) {
         lastDay = parts.date;
-        var pretty = isToday(p.scheduled_at) ? 'Сегодня' : parts.date;
+        var nowInTz = partsInZone(new Date().toISOString(), p.timezone || AP_DEFAULT_TZ);
+        var pretty = parts.date;
+        if (nowInTz) {
+          if (parts.date === nowInTz.date) pretty = 'Сегодня';
+          else if (parts.date === addDaysToYmd(nowInTz.date, 1)) pretty = 'Завтра';
+        }
         html += '<div class="ap-day-label">' + esc(pretty) + '</div>';
       }
       var ci = state.channels.findIndex(function (c) { return String(c.id) === String(p.target_channel_id); });
       var color = channelColor(p.target_channel_id, ci);
       html += '<div class="ap-upcoming-item' + (isOverdue(p) ? ' overdue' : '') + (p.status === 'draft' ? ' draft' : '') + '">';
-      html += '<span class="ap-upcoming-time">' + esc(fmtTime(p.scheduled_at)) + '</span>';
+      html += '<span class="ap-upcoming-time">' + esc(fmtTimeTz(p.scheduled_at, p.timezone)) + (p.status === 'draft' ? '<span class="ap-draft-badge">черновик</span>' : '') + '</span>';
       html += '<span class="ap-upcoming-stripe" style="background:' + color + '"></span>';
       html += '<div class="ap-upcoming-main"><span class="ap-upcoming-text" title="' + esc(p.text) + '">' + esc(truncate(p.text || '—', 70)) + '</span>';
       html += '<div class="ap-upcoming-meta">' + renderPostTagsHtml(p.tags, false);
-      html += '<span class="ap-upcoming-channel">' + esc(postChannelName(p)) + ' · ' + esc(platformLabel(p.platform || 'telegram')) + '</span></div></div>';
+      html += '<span class="ap-upcoming-channel">' + esc(postChannelName(p)) + ' · ' + esc(platformLabel(p.platform || 'telegram')) + (p.schedule_type === 'recurring' && p.sent_count ? ' · отправок: ' + p.sent_count : '') + '</span></div></div>';
       html += '<div class="ap-upcoming-actions">' + postActionButtons(p, true) + '</div>';
       html += '</div>';
+      if (p.status === 'draft') {
+        html += '<div class="ap-upcoming-hint">Черновик не публикуется сам — нажмите «Запустить», когда он будет готов.</div>';
+      }
       if (p.last_error && p.status !== 'sent') {
         html += '<div class="ap-upcoming-error">' + esc(truncate(p.last_error, 160)) + '</div>';
       }
@@ -671,16 +819,51 @@
       '<div class="ap-schedule-types" id="apQuickTypes">' +
       '<button type="button" class="ap-schedule-type active" data-qtype="once">📅 Разово</button>' +
       '<button type="button" class="ap-schedule-type" data-qtype="daily">🔄 Ежедневно</button>' +
-      '<button type="button" class="ap-schedule-type" data-qtype="weekly">🗓 Еженедельно</button>' +
+      '<button type="button" class="ap-schedule-type" data-qtype="weekly">🗓 По дням</button>' +
       '</div>' +
       '<div class="form-row" id="apQuickOnce">' +
       '<div class="form-group"><label>Дата</label><input type="date" class="input" id="apQuickDate" value="' + fmtDateInput(now) + '"/></div>' +
       '<div class="form-group"><label>Время</label><input type="time" class="input" id="apQuickTime" value="' + String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0') + '"/></div>' +
       '</div>' +
       '<div id="apQuickRecur" class="hidden">' +
-      '<div class="form-group"><label>Время</label><input type="time" class="input" id="apQuickRecurTime" value="09:00"/></div>' +
-      '<div class="ap-weekdays" id="apQuickWd"></div></div>' +
+      '<div class="form-group"><label>Время публикации</label><input type="time" class="input" id="apQuickRecurTime" value="09:00"/></div>' +
+      '<div class="form-group" id="apQuickWdWrap" style="display:none"><label>Дни недели</label><div class="ap-weekdays" id="apQuickWd"></div></div>' +
+      '<div class="ap-next-slot" id="apQuickNext"></div></div>' +
+      '<div class="ap-next-slot" id="apQuickNextOnce"></div>' +
       '<button type="button" class="ap-btn-primary" id="apQuickSubmit" style="margin-top:0.75rem">Запланировать</button>';
+  }
+
+  function updateQuickNextHint(root, qType) {
+    var el = qs(qType === 'once' ? '#apQuickNextOnce' : '#apQuickNext', root);
+    if (!el) return;
+    var preview = null;
+    if (qType === 'once') {
+      var d = qs('#apQuickDate', root);
+      var t = qs('#apQuickTime', root);
+      preview = nextSlotPreview({
+        scheduleType: 'once',
+        onceDate: d ? d.value : '',
+        onceTime: t ? t.value : '',
+        timezone: AP_DEFAULT_TZ,
+      });
+    } else {
+      var rt = qs('#apQuickRecurTime', root);
+      var weekdays = [0, 1, 2, 3, 4, 5, 6];
+      if (qType === 'weekly') {
+        weekdays = [];
+        qsa('.apquick_wd:checked', root).forEach(function (cb) { weekdays.push(Number(cb.value)); });
+      }
+      preview = nextSlotPreview({
+        scheduleType: qType === 'weekly' ? 'weekly' : 'daily',
+        dailyTimes: [rt ? rt.value : '09:00'],
+        weekdays: weekdays,
+        timezone: AP_DEFAULT_TZ,
+      });
+    }
+    el.innerHTML = preview
+      ? '<i data-lucide="clock"></i> Ближайшая публикация: ' + esc(preview.text)
+      : '';
+    if (preview) refreshIcons(el);
   }
 
   function renderSeriesTable() {
@@ -700,7 +883,8 @@
       html += '<td>' + esc(days || '—') + '</td>';
       html += '<td class="text-sm">' + esc(conditionSummary(p)) + '</td>';
       html += '<td class="mono text-sm">' + (p.status === 'active' ? esc(fmtDateTimeTz(p.scheduled_at, p.timezone)) : '—') + '</td>';
-      html += '<td><span class="ap-status-dot ' + statusDotClass(p.status) + '"></span>' + esc(statusLabel(p.status));
+      html += '<td><span class="ap-status-dot ' + statusDotClass(p.status) + '"></span>' + esc(statusLabel(p.status)) +
+        (p.sent_count ? ' <span class="ap-sent-count" title="Отправок: ' + p.sent_count + '">×' + p.sent_count + '</span>' : '');
       if (p.last_error && p.status === 'failed') {
         html += '<div class="ap-error-hint" title="' + esc(p.last_error) + '">' + esc(truncate(p.last_error, 48)) + '</div>';
       }
@@ -815,17 +999,27 @@
       }
       html += '</td>';
       html += '<td><span class="ap-badge ' + typeBadge + '">' + typeLabel + '</span></td>';
-      html += '<td><span class="ap-status-dot ' + statusDotClass(p.status) + '"></span>' + esc(statusLabel(p.status)) + '</td>';
+      html += '<td><span class="ap-status-dot ' + statusDotClass(p.status) + '"></span>' + esc(statusLabel(p.status)) +
+        (p.sent_count ? ' <span class="ap-sent-count" title="Отправок: ' + p.sent_count + '">×' + p.sent_count + '</span>' : '') + '</td>';
       html += '<td class="ap-actions">' + postActionButtons(p, true) + '</td></tr>';
     });
     html += '</tbody></table></div>';
     html += '<div class="ap-pagination">';
     html += '<button type="button"' + (state.postsPage <= 1 ? ' disabled' : '') + ' data-ap-page="' + (state.postsPage - 1) + '">← Пред</button>';
-    for (var pg = 1; pg <= Math.min(totalPages, 5); pg++) {
-      html += '<button type="button" class="' + (pg === state.postsPage ? 'active' : '') + '" data-ap-page="' + pg + '">' + pg + '</button>';
+    var pagesWin = [1];
+    for (var pw = Math.max(2, state.postsPage - 1); pw <= Math.min(totalPages - 1, state.postsPage + 1); pw++) {
+      pagesWin.push(pw);
     }
-    if (totalPages > 5) html += '<span class="muted">…</span>';
+    if (totalPages > 1) pagesWin.push(totalPages);
+    var lastPg = 0;
+    pagesWin.forEach(function (pg) {
+      if (pg < 1 || pg > totalPages) return;
+      if (pg - lastPg > 1) html += '<span class="muted">…</span>';
+      html += '<button type="button" class="' + (pg === state.postsPage ? 'active' : '') + '" data-ap-page="' + pg + '">' + pg + '</button>';
+      lastPg = pg;
+    });
     html += '<button type="button"' + (state.postsPage >= totalPages ? ' disabled' : '') + ' data-ap-page="' + (state.postsPage + 1) + '">След →</button>';
+    html += '<span class="muted text-sm">' + filtered.length + ' пост.</span>';
     html += '</div>';
     return html;
   }
@@ -837,13 +1031,7 @@
 
   function renderStatsPage() {
     var s = state.stats || {};
-    var html = renderMetricsRow({
-      scheduledCount: s.totalSent || 0,
-      activeSeries: s.successRate != null ? s.successRate + '%' : '—',
-      successRate: s.totalSent || 0,
-      connectedChannels: (s.byChannel && s.byChannel.length) || 0,
-    });
-    html = '<div class="ap-metrics">' +
+    var html = '<div class="ap-metrics">' +
       '<div class="ap-metric"><div class="label">Отправлено всего</div><div class="value">' + (s.totalSent || 0) + '</div></div>' +
       '<div class="ap-metric"><div class="label">Успешных доставок</div><div class="value">' + (s.successRate != null ? s.successRate + '%' : '—') + '</div></div>' +
       '<div class="ap-metric"><div class="label">Реакции</div><div class="value muted">N/A</div></div>' +
@@ -1021,7 +1209,9 @@
       '<button type="button" class="btn btn-ghost" data-ap-modal-close>Отмена</button>' +
       '<button type="button" class="btn btn-ghost" data-ap-save-draft>Черновик</button>' +
       '<button type="button" class="btn btn-ghost" data-ap-publish-now>Опубликовать сейчас</button>' +
-      '<button type="button" class="ap-topbar-btn" data-ap-submit-post>Запланировать ▶</button>' +
+      '<button type="button" class="ap-topbar-btn" data-ap-submit-post>' +
+      (editPost && editPost.id ? 'Сохранить ▶' : 'Запланировать ▶') +
+      '</button>' +
       '</div></div>';
 
     backdrop.appendChild(modal);
@@ -1137,6 +1327,59 @@
       var picked = [];
       qsa('.apmodal_wd:checked', body).forEach(function (cb) { picked.push(Number(cb.value)); });
       modalState.weekdays = picked;
+    }
+
+    function updateNextSlotPreview() {
+      var el = qs('#apNextSlot', modal);
+      if (!el) return;
+      var preview = nextSlotPreview({
+        scheduleType: modalState.scheduleType,
+        onceDate: modalState.onceDate,
+        onceTime: modalState.onceTime,
+        dailyTimes: modalState.dailyTimes,
+        weekdays: modalState.weekdays,
+        intervalHours: modalState.intervalHours,
+        startDate: modalState.startDate,
+        endDate: modalState.endDate,
+        timezone: modalState.timezone,
+        hoursFrom: modalState.hoursFrom,
+        hoursTo: modalState.hoursTo,
+      });
+      if (!preview) {
+        el.innerHTML = '';
+        return;
+      }
+      el.innerHTML = '<i data-lucide="clock"></i><span>Ближайшая публикация: <strong>' +
+        esc(preview.text) + '</strong></span>';
+      el.classList.toggle('warn', Boolean(preview.warn));
+      refreshIcons(el);
+    }
+
+    function loadPublishHistory() {
+      if (!state.editingId) return;
+      var box = qs('#apHistoryBox', modal);
+      if (!box) return;
+      apiGet('/autoposts/' + encodeURIComponent(state.editingId) + '/log')
+        .then(function (r) {
+          var log = r.log || [];
+          if (!log.length) {
+            box.innerHTML = '<span class="text-sm muted">Публикаций ещё не было</span>';
+            return;
+          }
+          var icons = { success: '✅', failed: '⛔', skipped: '⏭' };
+          var labels = { success: 'отправлено', failed: 'ошибка', skipped: 'пропущено' };
+          box.innerHTML = log.map(function (e) {
+            return '<div class="ap-history-row ap-history-' + esc(e.status) + '">' +
+              '<span class="ap-history-icon">' + (icons[e.status] || '•') + '</span>' +
+              '<span class="ap-history-status">' + esc(labels[e.status] || e.status) + '</span>' +
+              '<span class="ap-history-msg" title="' + esc(e.message || '') + '">' + esc(truncate(e.message || '', 90)) + '</span>' +
+              '<span class="ap-history-time">' + esc(fmtDateTime(e.created_at)) + '</span>' +
+              '</div>';
+          }).join('');
+        })
+        .catch(function () {
+          box.innerHTML = '<span class="text-sm muted">Не удалось загрузить историю</span>';
+        });
     }
 
     function updatePreviewChannelMeta() {
@@ -1417,7 +1660,7 @@
           return '<p class="text-sm muted ap-channel-empty">Нет каналов ' + esc(platformLabel(modalState.platform)) +
             '. Добавьте бота администратором — список не заполняется сам.</p>';
         }
-        var html = '<p class="text-sm muted ap-channel-hint">Отметьте каналы вручную. Ничего не подставляется само — выбор сохраняется при планировании.</p>';
+        var html = '<p class="text-sm muted ap-channel-hint">Отметьте один или несколько каналов — в каждый уйдёт своя копия поста.</p>';
         html += '<div class="ap-channel-picker" id="apChannelPicker">';
         platformChannels.forEach(function (c, i) {
           var cid = String(c.id);
@@ -1524,9 +1767,11 @@
         '<div class="form-group"><label>Повторять каждые (часы)</label><input type="number" class="input" id="apModalInterval" min="1" max="720" step="1" value="' + esc(String(modalState.intervalHours || 6)) + '"/></div>' +
         '<div class="form-row"><div class="form-group"><label>Дата начала</label><input type="date" class="input" id="apModalIStart" value="' + esc(modalState.startDate) + '"/></div>' +
         '<div class="form-group"><label>Дата окончания</label><input type="date" class="input" id="apModalIEnd" value="' + esc(modalState.endDate) + '"/></div></div></div>' +
+        '<div class="ap-tz-row"><label class="ap-tz-label">Часовой пояс</label>' +
+        '<select class="select" id="apTimezone">' + tzOptionsHtml(modalState.timezone) + '</select></div>' +
+        '<div class="ap-next-slot" id="apNextSlot"></div>' +
         '<details class="ap-advanced"' + (modalState.hoursFrom || modalState.repeatLimit || modalState.minIntervalHours ? ' open' : '') + '>' +
-        '<summary>Гибкие условия и часовой пояс</summary>' +
-        '<div class="form-group"><label>Часовой пояс</label><select class="select" id="apTimezone">' + tzOptionsHtml(modalState.timezone) + '</select></div>' +
+        '<summary>Гибкие условия</summary>' +
         '<div class="form-row"><div class="form-group"><label>Публиковать с</label><input type="time" class="input" id="apHoursFrom" value="' + esc(modalState.hoursFrom) + '"/></div>' +
         '<div class="form-group"><label>до</label><input type="time" class="input" id="apHoursTo" value="' + esc(modalState.hoursTo) + '"/></div></div>' +
         '<div class="form-row"><div class="form-group"><label>Мин. пауза между постами (ч)</label><input type="number" class="input" id="apMinInterval" min="0" step="0.5" placeholder="нет" value="' + esc(String(modalState.minIntervalHours || '')) + '"/></div>' +
@@ -1556,7 +1801,11 @@
         '</div>' +
         '<p class="text-sm muted ap-inline-hint">До 8 рядов · 1 или 2 кнопки в ряду · URL с https://</p>' +
         '<div id="apInlineRows" class="ap-inline-rows">' + buildInlineRowsEditorHtml(modalState.inlineRows) + '</div>' +
-        '</div></section>';
+        '</div></section>' +
+        (editPost && editPost.id
+          ? '<section class="ap-form-section" id="apSecHistory"><h3>История публикаций</h3>' +
+            '<div id="apHistoryBox" class="ap-history"><span class="text-sm muted">Загрузка…</span></div></section>'
+          : '');
 
       var ta = qs('#apModalText', body);
       var editorWrap = qs('#apTextEditorMount', body);
@@ -1613,6 +1862,7 @@
           var panelId = { once: 'apModalOnce', daily: 'apModalDaily', weekly: 'apModalWeekly', interval: 'apModalInterval' }[modalState.scheduleType];
           var panel = panelId ? qs('#' + panelId, body) : null;
           if (panel) panel.classList.remove('hidden');
+          updateNextSlotPreview();
         });
       });
 
@@ -1627,6 +1877,7 @@
             modalState.dailyTimes.splice(Number(b.getAttribute('data-rm-time')), 1);
             if (!modalState.dailyTimes.length) modalState.dailyTimes.push('09:00');
             renderDailyChips();
+            updateNextSlotPreview();
           });
         });
       }
@@ -1640,6 +1891,7 @@
             if (modalState.dailyTimes.indexOf(t) < 0) modalState.dailyTimes.push(t);
             modalState.dailyTimes.sort();
             renderDailyChips();
+            updateNextSlotPreview();
           }
         });
       }
@@ -1649,6 +1901,7 @@
           var lbl = cb.closest('.ap-weekday');
           if (lbl) lbl.classList.toggle('checked', cb.checked);
           syncWeekdaysFromDom(body);
+          updateNextSlotPreview();
         });
       });
       qsa('.ap-weekday', body).forEach(function (lbl) {
@@ -1657,12 +1910,16 @@
             var cb = lbl.querySelector('.apmodal_wd');
             if (cb) lbl.classList.toggle('checked', cb.checked);
             syncWeekdaysFromDom(body);
+            updateNextSlotPreview();
           }, 0);
         });
       });
 
       qsa('#apModalDate, #apModalTime, #apModalStart, #apModalEnd, #apModalWeeklyTime, #apModalWStart, #apModalWEnd, #apModalInterval, #apModalIStart, #apModalIEnd, #apTimezone, #apOnFailure, #apHoursFrom, #apHoursTo, #apMinInterval, #apMaxDay, #apRepeatLimit', body).forEach(function (el) {
-        el.addEventListener('change', snapshotFromDom);
+        el.addEventListener('change', function () {
+          snapshotFromDom();
+          updateNextSlotPreview();
+        });
       });
 
       var dz = qs('#apDropzone', body);
@@ -1759,6 +2016,8 @@
       refreshIcons(body);
       updateModalPreview();
       updatePreviewLabel();
+      updateNextSlotPreview();
+      loadPublishHistory();
     }
 
     function closeModal() {
@@ -1767,12 +2026,16 @@
       if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
       host.innerHTML = '';
       state.editingId = null;
+      if (escHandler) {
+        document.removeEventListener('keydown', escHandler);
+        escHandler = null;
+      }
     }
 
-    function appendScheduleFields(fd, asDraft) {
+    function appendScheduleFields(fd, statusValue) {
       var st = modalState.scheduleType;
       fd.append('timezone', modalState.timezone || AP_DEFAULT_TZ);
-      fd.append('status', asDraft ? 'draft' : 'active');
+      if (statusValue) fd.append('status', statusValue);
       fd.append('on_failure', modalState.onFailure || 'skip');
       if (modalState.repeatLimit) fd.append('repeat_limit', String(modalState.repeatLimit));
       if (modalState.hoursFrom && modalState.hoursTo) {
@@ -1852,21 +2115,44 @@
       if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Сохранение…'; }
       if (draftBtn) draftBtn.disabled = true;
       if (nowBtn) nowBtn.disabled = true;
-      var promises = modalState.channels.map(function (channelId) {
+
+      // Какой статус отправить серверу: null = не менять (сервер сохранит текущий).
+      var editingPost = state.editingId
+        ? state.posts.find(function (p) { return p.id === state.editingId; })
+        : null;
+      var statusValue;
+      if (asDraft) {
+        statusValue = 'draft';
+      } else if (publishNow) {
+        // Новый пост создаём черновиком, чтобы планировщик не отправил его раньше publish-now;
+        // при редактировании статус не трогаем.
+        statusValue = editingPost ? null : 'draft';
+      } else if (editingPost) {
+        // «Запланировать» активирует черновик/отправленный пост, остальные статусы сохраняет.
+        statusValue = editingPost.status === 'draft' || editingPost.status === 'sent' ? 'active' : null;
+      } else {
+        statusValue = 'active';
+      }
+
+      // При редактировании: исходный пост обновляется (PATCH) на своём или первом выбранном канале,
+      // остальные выбранные каналы получают копии (POST). Раньше все каналы получали новые посты,
+      // а исходный оставался нетронутым — получались дубликаты.
+      var editChannelId = null;
+      var createChannelIds = modalState.channels.slice();
+      if (editingPost) {
+        var origChannel = String(editingPost.target_channel_id);
+        editChannelId = modalState.channels.indexOf(origChannel) >= 0 ? origChannel : modalState.channels[0];
+        createChannelIds = modalState.channels.filter(function (c) { return c !== editChannelId; });
+      }
+
+      function buildChannelRequest(channelId, isPatch) {
         var fd = new FormData();
         fd.append('target_channel_id', channelId);
         fd.append('platform', modalState.platform);
         var ch = state.channels.find(function (c) { return String(c.id) === channelId; });
         if (ch) fd.append('channel_title', channelLabel(ch));
         fd.append('text', text);
-        appendScheduleFields(fd, asDraft);
-        if (publishNow) {
-          fd.set('status', 'draft');
-          if (!state.editingId) {
-            fd.set('schedule_type', 'once');
-            fd.set('scheduled_at', new Date().toISOString());
-          }
-        }
+        appendScheduleFields(fd, statusValue);
         fd.append('inline_buttons', JSON.stringify(keyboard || []));
         fd.append('tags', JSON.stringify(normalizeTagList(modalState.tags)));
         fd.append('existing_media', JSON.stringify(existingMediaPayload(modalState.mediaFiles)));
@@ -1875,7 +2161,7 @@
           var file = fileFromMediaEntry(m);
           if (file) fd.append('media', file);
         });
-        if (state.editingId && modalState.channels.length === 1) {
+        if (isPatch) {
           return fetch(API_BASE + '/autoposts/' + encodeURIComponent(state.editingId), {
             method: 'PATCH', credentials: 'same-origin', body: fd,
           }).then(function (r) {
@@ -1886,6 +2172,14 @@
           });
         }
         return apiPostForm('/autoposts', fd);
+      }
+
+      var promises = [];
+      if (editingPost) {
+        promises.push(buildChannelRequest(editChannelId, true));
+      }
+      createChannelIds.forEach(function (channelId) {
+        promises.push(buildChannelRequest(channelId, false));
       });
 
       Promise.all(promises)
@@ -1899,7 +2193,13 @@
         })
         .then(function () {
           saveLastChannels(modalState.platform, modalState.channels);
-          toast(publishNow ? 'Опубликовано' : (asDraft ? 'Черновик сохранён' : 'Пост запланирован'), 'success');
+          var copies = editingPost ? createChannelIds.length : 0;
+          var msg;
+          if (publishNow) msg = 'Опубликовано';
+          else if (asDraft) msg = 'Черновик сохранён';
+          else if (copies > 0) msg = 'Пост обновлён, копий в другие каналы: ' + copies;
+          else msg = editingPost ? 'Изменения сохранены' : 'Пост запланирован';
+          toast(msg, 'success');
           closeModal();
           loadAndRender();
         })
@@ -1908,7 +2208,10 @@
           toast(e.message || 'Ошибка сохранения', 'error');
         })
         .finally(function () {
-          if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Запланировать ▶'; }
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = editingPost ? 'Сохранить ▶' : 'Запланировать ▶';
+          }
           if (draftBtn) draftBtn.disabled = false;
           if (nowBtn) nowBtn.disabled = false;
         });
@@ -1923,12 +2226,10 @@
     modal.addEventListener('click', function (e) {
       e.stopPropagation();
     });
-    document.addEventListener('keydown', function onEsc(e) {
-      if (e.key === 'Escape') {
-        closeModal();
-        document.removeEventListener('keydown', onEsc);
-      }
-    });
+    var escHandler = function (e) {
+      if (e.key === 'Escape') closeModal();
+    };
+    document.addEventListener('keydown', escHandler);
     qs('[data-ap-submit-post]', modal).addEventListener('click', function () { submitPost(false, false); });
     qs('[data-ap-save-draft]', modal).addEventListener('click', function () { submitPost(true, false); });
     var publishNowBtn = qs('[data-ap-publish-now]', modal);
@@ -2038,14 +2339,20 @@
     var quickTypes = qs('#apQuickTypes', root);
     if (quickTypes) {
       var qType = 'once';
+      function syncQuickPanels() {
+        var once = qs('#apQuickOnce', root);
+        var recur = qs('#apQuickRecur', root);
+        var wdWrap = qs('#apQuickWdWrap', root);
+        if (once) once.classList.toggle('hidden', qType !== 'once');
+        if (recur) recur.classList.toggle('hidden', qType === 'once');
+        if (wdWrap) wdWrap.style.display = qType === 'weekly' ? '' : 'none';
+        updateQuickNextHint(root, qType);
+      }
       qsa('.ap-schedule-type', quickTypes).forEach(function (btn) {
         btn.addEventListener('click', function () {
           qType = btn.getAttribute('data-qtype');
           qsa('.ap-schedule-type', quickTypes).forEach(function (b) { b.classList.toggle('active', b === btn); });
-          var once = qs('#apQuickOnce', root);
-          var recur = qs('#apQuickRecur', root);
-          if (once) once.classList.toggle('hidden', qType !== 'once');
-          if (recur) recur.classList.toggle('hidden', qType === 'once');
+          syncQuickPanels();
         });
       });
       var wdWrap = qs('#apQuickWd', root);
@@ -2055,9 +2362,15 @@
           cb.addEventListener('change', function () {
             var lbl = cb.closest('.ap-weekday');
             if (lbl) lbl.classList.toggle('checked', cb.checked);
+            updateQuickNextHint(root, qType);
           });
         });
       }
+      ['apQuickDate', 'apQuickTime', 'apQuickRecurTime'].forEach(function (id) {
+        var el = qs('#' + id, root);
+        if (el) el.addEventListener('change', function () { updateQuickNextHint(root, qType); });
+      });
+      syncQuickPanels();
       qsa('[data-qplatform]', root).forEach(function (btn) {
         btn.addEventListener('click', function () {
           state.quickPlatform = btn.getAttribute('data-qplatform') === 'max' ? 'max' : 'telegram';
@@ -2194,14 +2507,43 @@
     }
   }
 
+  function withTimeout(promise, ms, fallback) {
+    return new Promise(function (resolve) {
+      var done = false;
+      var timer = setTimeout(function () {
+        if (!done) {
+          done = true;
+          resolve(fallback);
+        }
+      }, ms);
+      promise.then(function (v) {
+        if (!done) {
+          done = true;
+          clearTimeout(timer);
+          resolve(v);
+        }
+      }, function () {
+        if (!done) {
+          done = true;
+          clearTimeout(timer);
+          resolve(fallback);
+        }
+      });
+    });
+  }
+
   function loadAndRender() {
     var main = qs('#mainContent');
     if (main) main.innerHTML = '<div class="skeleton-page"><div class="skeleton-line"></div><div class="skeleton-line"></div></div>';
     return Promise.all([
-      apiGet('/autoposts'),
-      apiGet('/autoposts/channels').catch(function () { return { channels: [], hint: 'Не удалось загрузить каналы' }; }),
-      apiGet('/autoposts/stats').catch(function () { return { stats: null }; }),
-      loadTemplatesFromApi(),
+      withTimeout(apiGet('/autoposts'), 10_000, { posts: [] }),
+      withTimeout(
+        apiGet('/autoposts/channels'),
+        10_000,
+        { channels: [], hint: 'Каналы не загрузились — проверьте подключение и обновите страницу' },
+      ),
+      withTimeout(apiGet('/autoposts/stats'), 10_000, { stats: null, scheduler: null }),
+      withTimeout(loadTemplatesFromApi(), 10_000, []),
     ]).then(function (results) {
       if (!isAutopostRoute()) return;
       state.posts = results[0].posts || [];
@@ -2209,6 +2551,7 @@
       state.channelsHint = results[1].hint || null;
       state.stats = results[2].stats || null;
       state.scheduler = results[2].scheduler || null;
+      state.templates = results[3] || [];
       renderShell();
     }).catch(function (err) {
       if (err && err.message === 'auth') return;

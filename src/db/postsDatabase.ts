@@ -11,7 +11,7 @@ function getLogger() {
 }
 
 const DATA_DIR = path.resolve(__dirname, '../../data')
-export const POSTS_DB_PATH = path.join(DATA_DIR, 'posts.db')
+export const POSTS_DB_PATH = (process.env.POSTS_DB_PATH ?? '').trim() || path.join(DATA_DIR, 'posts.db')
 
 let postsDb: Database.Database | null = null
 
@@ -21,7 +21,7 @@ export function getPostsDb(): Database.Database {
   if (postsDb) {
     return postsDb
   }
-  fs.mkdirSync(DATA_DIR, { recursive: true })
+  fs.mkdirSync(path.dirname(POSTS_DB_PATH), { recursive: true })
   // Пустой файл (0 байт) ломает SQLite — пересоздаём схему.
   if (fs.existsSync(POSTS_DB_PATH) && fs.statSync(POSTS_DB_PATH).size === 0) {
     fs.unlinkSync(POSTS_DB_PATH)
