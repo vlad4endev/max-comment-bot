@@ -18,6 +18,14 @@ bin/hysteria
 bin/hysteria.exe
 bin/hysteria-*
 data/backups/
+data/bot.db
+data/bot.db-shm
+data/bot.db-wal
+data/posts.db
+data/posts.db-shm
+data/posts.db-wal
+data/runtime.log
+data/autoposts-media/
 miniapp/uploads/
 deploy/wireguard/wgtg.conf
 deploy/wireguard/server.conf

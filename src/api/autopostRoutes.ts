@@ -12,9 +12,11 @@ import { integrationsStore } from '../services/integrationsStore'
 import {
   computeNextOccurrence,
   extractRecurringTimeFromIso,
+  isMinuteInHoursRange,
   isoFromLocalDateTime,
   normalizeDailyTimes,
   parseHoursRange,
+  parseTimeHm,
   parseYmd,
 } from '../services/autopostSchedule'
 import { nextSlotForPost } from '../services/autopostGates'
@@ -23,6 +25,7 @@ import {
   createAutopost,
   deleteAutopost,
   getAutopostById,
+  listAutopostPublishLog,
   listAutoposts,
   listAutopostsFiltered,
   listPostChannels,
@@ -486,7 +489,18 @@ function validateScheduleInput(body: Record<string, unknown>): {
     from: new Date(),
   })
   if (!nextAt) {
-    throw new Error('Нет ближайшего слота публикации — проверьте дни, время и дату окончания')
+    if (end_date) {
+      throw new Error('Дата окончания серии уже прошла — укажите более позднюю дату или очистите её')
+    }
+    if (hoursRange && !normalizeDailyTimes(daily_times, recurring_time).some((t) => {
+      const parsed = parseTimeHm(t)
+      return parsed && isMinuteInHoursRange(parsed.hour, parsed.minute, hoursRange)
+    })) {
+      throw new Error('Все времена публикации вне разрешённого окна часов — измените время или окно')
+    }
+    throw new Error(
+      'Не удалось подобрать ближайший слот публикации — проверьте дни недели, время и дату начала',
+    )
   }
   return {
     schedule_type,
@@ -705,6 +719,21 @@ export function createAutopostRouter(): express.Router {
       return
     }
     res.json({ post: row })
+  })
+
+  router.get('/:id/log', (req, res) => {
+    const id = parseNonEmptyString(req.params.id)
+    if (!id) {
+      res.status(400).json({ error: 'invalid id' })
+      return
+    }
+    if (!getAutopostById(id)) {
+      res.status(404).json({ error: 'not found' })
+      return
+    }
+    const limitRaw = Number.parseInt(String(req.query.limit ?? ''), 10)
+    const limit = Number.isFinite(limitRaw) ? limitRaw : 20
+    res.json({ log: listAutopostPublishLog(id, limit) })
   })
 
   router.post('/', upload.array('media', MAX_MEDIA_FILES), async (req, res) => {
@@ -928,7 +957,18 @@ export function createAutopostRouter(): express.Router {
         res.status(404).json({ error: message })
         return
       }
-      markAutopostFailed(id, message)
+      // Не роняем активную серию из-за неудачной ручной публикации:
+      // ошибка фиксируется, но расписание сохраняется.
+      const current = getAutopostById(id)
+      if (current && current.schedule_type === 'recurring' && current.status === 'active') {
+        const keepAt =
+          Date.parse(current.scheduled_at) > Date.now()
+            ? current.scheduled_at
+            : (nextSlotForPost(current, new Date()) ?? current.scheduled_at)
+        markAutopostFailed(id, message, { keepActive: true, nextScheduledAt: keepAt })
+      } else {
+        markAutopostFailed(id, message)
+      }
       res.status(502).json({ error: message })
     }
   })
