@@ -1831,54 +1831,6 @@
     if (overlay) overlay.classList.add('visible');
   }
 
-  function renderQuickNav() {
-    var items = [
-      { route: 'channels', icon: 'radio', label: 'Каналы', desc: 'Контент MAX' },
-      { route: 'comments', icon: 'message-square', label: 'Комментарии', desc: 'Модерация ленты' },
-      { route: 'autoposts', icon: 'calendar-clock', label: 'Автопостинг', desc: 'Расписание' },
-      { route: 'tgchains', icon: 'link-2', label: 'Цепочки', desc: 'Мосты TG ↔ MAX' },
-      { route: 'antispam', icon: 'shield', label: 'Антиспам', desc: 'Фильтры' },
-      { route: 'users', icon: 'users', label: 'Пользователи', desc: 'Ограничения' },
-    ];
-    var html = '<section class="quick-nav"><div class="quick-nav-head">';
-    html += '<h2 class="quick-nav-title">Быстрый доступ</h2>';
-    html += '</div><div class="quick-nav-grid">';
-    items.forEach(function (it) {
-      html +=
-        '<button type="button" class="quick-nav-card" data-route="' +
-        esc(it.route) +
-        '"><i data-lucide="' +
-        esc(it.icon) +
-        '"></i><span class="quick-nav-card-label">' +
-        esc(it.label) +
-        '</span><span class="quick-nav-card-desc">' +
-        esc(it.desc) +
-        '</span></button>';
-    });
-    html += '</div></section>';
-    return html;
-  }
-
-  function bindQuickNav(root) {
-    if (!root) return;
-    qsa('.quick-nav-card', root).forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        navigate(btn.getAttribute('data-route') || 'dashboard');
-        closeSidebarMobile();
-      });
-    });
-  }
-
-  function bindAttentionStrip(root) {
-    if (!root) return;
-    qsa('.attention-card', root).forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        navigate(btn.getAttribute('data-route') || 'dashboard');
-        closeSidebarMobile();
-      });
-    });
-  }
-
   function sectionHead(title, desc) {
     return (
       '<div class="content-block-head"><div><h3>' +
@@ -1950,12 +1902,19 @@
 
   function fmtNum(n) {
     if (n == null || !Number.isFinite(Number(n))) return '—';
-    return String(n);
+    return Number(n).toLocaleString('ru-RU');
   }
 
   function fmtPct(n) {
     if (n == null || !Number.isFinite(Number(n))) return '—';
-    return (Math.round(Number(n) * 10) / 10).toFixed(1) + '%';
+    return (Math.round(Number(n) * 10) / 10).toLocaleString('ru-RU') + '%';
+  }
+
+  function fmtDate(value) {
+    if (!value) return '—';
+    var t = Date.parse(value);
+    if (!Number.isFinite(t)) return String(value);
+    return new Date(t).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
   }
 
 
@@ -2028,216 +1987,354 @@
     );
   }
 
+  function sparklineSvg(values) {
+    if (!values || values.length < 2) return '';
+    var max = 1;
+    values.forEach(function (v) {
+      if (v > max) max = v;
+    });
+    var w = 120;
+    var h = 36;
+    var step = w / (values.length - 1);
+    var pts = values.map(function (v, i) {
+      return (i * step).toFixed(1) + ',' + (h - 3 - (v / max) * (h - 6)).toFixed(1);
+    });
+    var area = '0,' + h + ' ' + pts.join(' ') + ' ' + w + ',' + h;
+    return (
+      '<svg class="spark" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" aria-hidden="true">' +
+      '<polygon points="' + area + '" class="spark-area"/>' +
+      '<polyline points="' + pts.join(' ') + '" class="spark-line"/></svg>'
+    );
+  }
+
+  function kpiCard(o) {
+    var tag = o.route ? 'button' : 'div';
+    var html =
+      '<' + tag + (o.route ? ' type="button" data-kpi-route="' + esc(o.route) + '"' : '') +
+      ' class="kpi-card' + (o.tone ? ' kpi-card--' + esc(o.tone) : '') + (o.route ? ' is-link' : '') + '">';
+    html += '<div class="kpi-head"><span class="kpi-icon"><i data-lucide="' + esc(o.icon) + '"></i></span>';
+    html += '<span class="kpi-label">' + esc(o.label) + '</span></div>';
+    html += '<div class="kpi-body"><div class="kpi-value">' + esc(o.value) + '</div>';
+    if (o.spark) html += sparklineSvg(o.spark);
+    html += '</div>';
+    html += '<div class="kpi-sub">';
+    if (o.delta) html += '<span class="kpi-delta">' + esc(o.delta) + '</span> ';
+    html += esc(o.sub || '') + '</div>';
+    html += '</' + tag + '>';
+    return html;
+  }
+
+  function attentionItems(d) {
+    var totals = d.totals || {};
+    var items = [];
+    (d.channels || [])
+      .filter(function (c) { return (c.unanswered_count || 0) > 0; })
+      .sort(function (a, b) { return (b.unanswered_count || 0) - (a.unanswered_count || 0); })
+      .slice(0, 4)
+      .forEach(function (c) {
+        items.push({
+          tone: 'warn',
+          icon: 'message-circle-warning',
+          title: c.title || 'Канал ' + c.chat_id,
+          meta: 'Комментарии ждут ответа',
+          count: c.unanswered_count,
+          action: 'comments',
+          chatId: c.chat_id,
+        });
+      });
+    (d.channels || [])
+      .filter(function (c) { return c.status === 'pending'; })
+      .forEach(function (c) {
+        items.push({
+          tone: 'danger',
+          icon: 'shield-alert',
+          title: c.title || 'Канал ' + c.chat_id,
+          meta: 'Боту не выданы права администратора — новые посты не обрабатываются',
+          count: null,
+          action: 'channel',
+          chatId: c.chat_id,
+        });
+      });
+    if ((totals.restricted_users || 0) > 0) {
+      items.push({
+        tone: 'muted',
+        icon: 'user-x',
+        title: 'Ограниченные пользователи',
+        meta: 'Не могут открыть комментарии',
+        count: totals.restricted_users,
+        action: 'restricted',
+        chatId: null,
+      });
+    }
+    return items;
+  }
+
+  function renderAttentionPanel(d) {
+    var items = attentionItems(d);
+    var html = '<section class="panel dash-panel attention-panel">';
+    html += '<div class="dash-panel-head"><h3>Требует внимания</h3>';
+    if (items.length) html += '<span class="count-pill">' + esc(String(items.length)) + '</span>';
+    html += '</div>';
+    if (!items.length) {
+      html +=
+        '<div class="attention-empty"><i data-lucide="check-circle-2"></i><div><strong>Всё под контролем</strong><p>Нет комментариев без ответа и каналов без прав.</p></div></div>';
+    } else {
+      html += '<div class="attention-list">';
+      items.forEach(function (it) {
+        html +=
+          '<button type="button" class="attention-row attention-row--' + esc(it.tone) + '" data-attention="' + esc(it.action) + '"' +
+          (it.chatId != null ? ' data-chat-id="' + esc(String(it.chatId)) + '"' : '') + '>';
+        html += '<span class="attention-row-icon"><i data-lucide="' + esc(it.icon) + '"></i></span>';
+        html += '<span class="attention-row-body"><span class="attention-row-title">' + esc(it.title) + '</span>';
+        html += '<span class="attention-row-meta">' + esc(it.meta) + '</span></span>';
+        if (it.count != null) html += '<span class="attention-row-count">' + esc(fmtNum(it.count)) + '</span>';
+        html += '<i data-lucide="chevron-right" class="attention-row-go"></i></button>';
+      });
+      html += '</div>';
+    }
+    html += '</section>';
+    return html;
+  }
+
+  function renderActivityChart(ts, totals, periodLabel) {
+    var maxC = 0;
+    ts.forEach(function (pt) {
+      maxC = Math.max(maxC, pt.comments || 0);
+    });
+    var scaleMax = maxC > 0 ? maxC : 1;
+    var labelEvery = ts.length > 14 ? Math.ceil(ts.length / 10) : 1;
+    var html = '<section class="panel dash-panel chart-panel">';
+    html += '<div class="dash-panel-head"><div><h3>Комментарии по дням</h3>';
+    html +=
+      '<p class="dash-panel-sub">' + esc(fmtNum(totals.comments_in_period)) + ' комментариев и ' +
+      esc(fmtNum(totals.posts_in_period)) + ' постов · ' + esc(periodLabel) + '</p></div></div>';
+    if (!ts.length) {
+      html += '<p class="muted">Нет данных за период</p></section>';
+      return html;
+    }
+    html += '<div class="bar-chart"><div class="bar-chart-grid"><span>' + esc(fmtNum(maxC)) + '</span><span>' +
+      esc(fmtNum(Math.round(maxC / 2))) + '</span><span>0</span></div><div class="bar-chart-bars">';
+    ts.forEach(function (pt, i) {
+      var c = pt.comments || 0;
+      var hPct = Math.max(c > 0 ? 3 : 0, Math.round((c / scaleMax) * 100));
+      var date = String(pt.date || '');
+      var label = date.slice(8, 10) + '.' + date.slice(5, 7);
+      html += '<div class="bar-col" title="' + esc(label + ': ' + c + ' комм., ' + (pt.posts || 0) + ' постов') + '">';
+      html += '<div class="bar-track-v"><div class="bar-v" style="height:' + esc(String(hPct)) + '%">' +
+        (ts.length <= 14 && c > 0 ? '<span class="bar-v-val">' + esc(fmtNum(c)) + '</span>' : '') + '</div></div>';
+      html += '<span class="bar-lbl">' + (i % labelEvery === 0 || i === ts.length - 1 ? esc(label) : '') + '</span>';
+      html += '</div>';
+    });
+    html += '</div></div></section>';
+    return html;
+  }
+
+  function renderEffectivenessPanel(eff, periodLabel) {
+    var score = Number(eff.score) || 0;
+    var rows = [
+      { label: 'Ответы админов', val: eff.reply_rate || 0, text: fmtPct(eff.reply_rate || 0), hint: 'доля комментариев с ответом' },
+      { label: 'Охват каналов', val: eff.coverage_rate || 0, text: fmtPct(eff.coverage_rate || 0), hint: 'каналы, где есть комментарии' },
+      { label: 'Активация', val: eff.activation_rate || 0, text: fmtPct(eff.activation_rate || 0), hint: 'подписчики, которые комментируют' },
+      {
+        label: 'Комментариев на пост',
+        val: Math.min(100, (eff.engagement_rate || 0) * 25),
+        text: (Math.round((eff.engagement_rate || 0) * 10) / 10).toLocaleString('ru-RU'),
+        hint: 'в среднем',
+      },
+    ];
+    var html = '<section class="panel dash-panel eff-panel">';
+    html += '<div class="dash-panel-head"><h3>Эффективность</h3><span class="eff-grade ' + esc(eff.grade || 'fair') + '">' +
+      esc(eff.label || '') + '</span></div>';
+    html += '<div class="eff-compact"><div class="eff-ring" style="--pct:' + esc(String(Math.min(100, Math.max(0, score)))) +
+      '"><span class="eff-score">' + esc(String(Math.round(score))) + '</span></div>';
+    html += '<p class="eff-caption">Индекс из 100 за ' + esc(periodLabel) + '</p></div>';
+    html += '<div class="eff-rows">';
+    rows.forEach(function (r) {
+      html += '<div class="eff-row"><div class="eff-row-top"><span>' + esc(r.label) + '</span><strong>' + esc(r.text) + '</strong></div>';
+      html += '<div class="eff-row-track"><div class="eff-row-fill" style="width:' + esc(String(Math.min(100, Math.max(0, r.val)))) + '%"></div></div>';
+      html += '<span class="eff-row-hint">' + esc(r.hint) + '</span></div>';
+    });
+    html += '</div></section>';
+    return html;
+  }
+
+  function renderDashChannelsTable(chans) {
+    var html = '<section class="panel dash-panel panel-flush-x">';
+    html += '<div class="dash-panel-head"><div><h3>Каналы</h3><p class="dash-panel-sub">Отсортированы по активности за период. Нажмите на строку, чтобы открыть канал.</p></div></div>';
+    if (!chans.length) {
+      html += emptyState('radio', 'Каналы не подключены', 'Добавьте бота администратором в канал MAX — он появится здесь.') + '</section>';
+      return html;
+    }
+    html += '<div class="table-wrap"><table class="data-table"><thead><tr>';
+    html += '<th>Канал</th><th class="num">Комментарии</th><th class="num">Без ответа</th><th class="num">Ответы</th><th class="num">Посты</th><th>Активность</th>';
+    html += '</tr></thead><tbody>';
+    chans.forEach(function (c) {
+      var title = c.title || 'Канал ' + c.chat_id;
+      var unanswered = c.unanswered_count || 0;
+      html += '<tr class="is-link" data-open-channel="' + esc(String(c.chat_id)) + '">';
+      html += '<td><div class="cell-channel">' + channelAvatarHtml(c.avatar_url, title, 'table-avatar') +
+        '<div class="cell-channel-text"><span class="cell-title">' + esc(title) + '</span>' +
+        (c.status === 'pending'
+          ? '<span class="status-chip status-chip--warn">Нет прав</span>'
+          : '<span class="status-chip status-chip--ok">Активен</span>') +
+        '</div></div></td>';
+      html += '<td class="num"><strong>' + esc(fmtNum(c.comments_in_period)) + '</strong><span class="cell-sub">всего ' + esc(fmtNum(c.comment_count)) + '</span></td>';
+      html += '<td class="num">' + (unanswered > 0
+        ? '<span class="count-pill count-pill--warn">' + esc(fmtNum(unanswered)) + '</span>'
+        : '<span class="cell-muted">0</span>') + '</td>';
+      html += '<td class="num">' + esc(fmtPct(c.reply_rate)) + '</td>';
+      html += '<td class="num">' + esc(fmtNum(c.posts_in_period)) + '<span class="cell-sub">всего ' + esc(fmtNum(c.post_count)) + '</span></td>';
+      html += '<td class="cell-muted">' + esc(c.last_activity_at ? formatRelativeTime(c.last_activity_at) : '—') + '</td>';
+      html += '</tr>';
+    });
+    html += '</tbody></table></div></section>';
+    return html;
+  }
+
+  function renderActivityFeedPanel(events) {
+    var html = '<section class="panel dash-panel"><div class="dash-panel-head"><h3>Лента событий</h3></div>';
+    if (!events.length) {
+      html += '<p class="muted">Событий пока нет</p></section>';
+      return html;
+    }
+    html += '<div class="feed">';
+    events.slice(0, 10).forEach(function (ev) {
+      var label = ACTIVITY_LABELS[ev.type] || ev.type;
+      html += '<div class="feed-item feed-item--' + esc(ev.type) + '"><span class="feed-icon"><i data-lucide="' + esc(activityIconName(ev.type)) + '"></i></span>';
+      html += '<div class="feed-body"><div class="feed-title"><span>' + esc(label) + '</span><time title="' + esc(fmtDateTime(ev.timestamp)) + '">' +
+        esc(formatRelativeTime(ev.timestamp)) + '</time></div>';
+      if (ev.channel_name) html += '<div class="feed-meta">' + esc(ev.channel_name) + '</div>';
+      if (ev.preview) html += '<div class="feed-preview">' + esc(truncateText(ev.preview, 140)) + '</div>';
+      html += '</div></div>';
+    });
+    html += '</div></section>';
+    return html;
+  }
+
+  function renderInsightsPanel(insights, funnel) {
+    var html = '<section class="panel dash-panel"><div class="dash-panel-head"><h3>Аудитория</h3></div>';
+    var steps = [
+      { label: 'Подписчики бота', v: funnel.bot_subscribers },
+      { label: 'Включили уведомления', v: funnel.notify_opt_ins },
+      { label: 'Оставили комментарий', v: funnel.unique_commenters },
+      { label: 'Открывали мини-приложение', v: funnel.miniapp_users },
+    ];
+    var top = Math.max(1, Number(funnel.bot_subscribers) || 0, Number(funnel.unique_commenters) || 0, Number(funnel.miniapp_users) || 0);
+    html += '<div class="funnel-v2">';
+    steps.forEach(function (s) {
+      var pct = Math.round(((Number(s.v) || 0) / top) * 100);
+      html += '<div class="funnel-v2-row"><div class="funnel-v2-top"><span>' + esc(s.label) + '</span><strong>' + esc(fmtNum(s.v)) + '</strong></div>';
+      html += '<div class="funnel-v2-track"><div class="funnel-v2-fill" style="width:' + esc(String(pct)) + '%"></div></div></div>';
+    });
+    html += '</div>';
+    if (insights.length) {
+      html += '<h4 class="dash-subhead">Подсказки</h4><ul class="insights-v2">';
+      insights.forEach(function (line) {
+        html += '<li><i data-lucide="lightbulb"></i><span>' + esc(line) + '</span></li>';
+      });
+      html += '</ul>';
+    }
+    html += '</section>';
+    return html;
+  }
+
   function renderMaxDashboardSection(d, act, periodLabel) {
     var eff = d.effectiveness || {};
-    var score = Number(eff.score) || 0;
     var funnel = d.funnel || {};
     var totals = d.totals || {};
     var ts = d.timeseries || [];
     var chans = d.channels || [];
-    var insights = eff.insights || [];
     var events = (act && act.events) || [];
-    var html =
-      '<section class="dash-platform-section dash-platform-section--max">' +
-      renderDashPlatformHeading('max', 'Метрики MAX', 'Каналы, комментарии и эффективность за выбранный период.') +
-      '<div class="dash-platform-body">';
-        html += '<div class="dash-grid-top">';
-        html += '<div class="eff-card">';
-        html +=
-          '<div class="eff-ring" style="--pct:' +
-          esc(String(Math.min(100, Math.max(0, score)))) +
-          '"><span class="eff-score">' +
-          esc(String(Math.round(score))) +
-          '</span></div>';
-        html += '<p class="eff-label">' + esc(eff.label || 'Эффективность') + '</p>';
-        html +=
-          '<span class="eff-grade ' +
-          esc(eff.grade || 'fair') +
-          '">' +
-          esc(periodLabel) +
-          '</span>';
-        html += '</div>';
-        html += '<div class="metric-bars">';
-        html +=
-          '<div class="metric-row"><span>Комм. / пост</span><div class="bar-track"><div class="bar-fill" style="width:' +
-          esc(String(Math.min(100, (eff.engagement_rate || 0) * 25))) +
-          '%"></div></div><span class="val">' +
-          esc((Math.round((eff.engagement_rate || 0) * 100) / 100).toFixed(2)) +
-          '</span></div>';
-        html +=
-          '<div class="metric-row"><span>Ответы админов</span><div class="bar-track"><div class="bar-fill" style="width:' +
-          esc(String(Math.min(100, eff.reply_rate || 0))) +
-          '%"></div></div><span class="val">' +
-          esc(fmtPct(eff.reply_rate || 0)) +
-          '</span></div>';
-        html +=
-          '<div class="metric-row"><span>Охват каналов</span><div class="bar-track"><div class="bar-fill" style="width:' +
-          esc(String(Math.min(100, eff.coverage_rate || 0))) +
-          '%"></div></div><span class="val">' +
-          esc(fmtPct(eff.coverage_rate || 0)) +
-          '</span></div>';
-        html +=
-          '<div class="metric-row"><span>Активация</span><div class="bar-track"><div class="bar-fill" style="width:' +
-          esc(String(Math.min(100, eff.activation_rate || 0))) +
-          '%"></div></div><span class="val">' +
-          esc(fmtPct(eff.activation_rate || 0)) +
-          '</span></div>';
-        html += '</div></div>';
-        html += '<div class="stats-grid">';
-        html += '<div class="metric-card">';
-        html += '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.4rem">';
-        html += '<div class="metric-card-icon" style="color:var(--text-muted)"><i data-lucide="radio" style="width:16px;height:16px"></i></div>';
-        html += '</div>';
-        html += '<div class="label">Каналы</div><div class="value">' + esc(fmtNum(totals.channels)) + '</div>';
-        html += '<div class="sub">активных: ' + esc(fmtNum(totals.channels_active)) + '</div></div>';
-        html += '<div class="metric-card">';
-        html += '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.4rem">';
-        html += '<div class="metric-card-icon" style="color:var(--text-muted)"><i data-lucide="users" style="width:16px;height:16px"></i></div>';
-        if (totals.subscribers_in_period) {
-          html += '<span class="delta positive">+' + esc(fmtNum(totals.subscribers_in_period)) + '</span>';
-        }
-        html += '</div>';
-        html += '<div class="label">Подписчики бота</div><div class="value">' + esc(fmtNum(totals.bot_subscribers)) + '</div>';
-        html += '<div class="sub">за период: +' + esc(fmtNum(totals.subscribers_in_period)) + '</div></div>';
-        html += '<div class="metric-card">';
-        html += '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.4rem">';
-        html += '<div class="metric-card-icon" style="color:var(--text-muted)"><i data-lucide="file-text" style="width:16px;height:16px"></i></div>';
-        if (totals.posts_in_period) {
-          html += '<span class="delta positive">+' + esc(fmtNum(totals.posts_in_period)) + '</span>';
-        }
-        html += '</div>';
-        html += '<div class="label">Посты</div><div class="value">' + esc(fmtNum(totals.posts)) + '</div>';
-        html += '<div class="sub">в периоде: ' + esc(fmtNum(totals.posts_in_period)) + '</div></div>';
-        html += '<div class="metric-card">';
-        html += '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.4rem">';
-        html += '<div class="metric-card-icon" style="color:var(--text-muted)"><i data-lucide="message-square" style="width:16px;height:16px"></i></div>';
-        if (totals.comments_in_period) {
-          html += '<span class="delta positive">+' + esc(fmtNum(totals.comments_in_period)) + '</span>';
-        }
-        html += '</div>';
-        html += '<div class="label">Комментарии</div><div class="value">' + esc(fmtNum(totals.comments)) + '</div>';
-        html += '<div class="sub">в периоде: ' + esc(fmtNum(totals.comments_in_period)) + '</div></div>';
-        html +=
-          '<div class="stat-card"><div class="label">Уникальные авторы</div><div class="value">' +
-          esc(fmtNum(totals.unique_commenters_in_period)) +
-          '</div><div class="sub">всего: ' +
-          esc(fmtNum(totals.unique_commenters_all)) +
-          '</div></div>';
-        html +=
-          '<div class="stat-card"><div class="label">Ответы админов</div><div class="value">' +
-          esc(fmtNum(totals.admin_replies_in_period)) +
-          '</div><div class="sub">за выбранный период</div></div>';
-        html +=
-          '<div class="stat-card"><div class="label">Без ответа</div><div class="value">' +
-          esc(fmtNum(totals.unanswered_comments)) +
-          '</div><div class="sub">за период: ' +
-          esc(fmtNum(totals.unanswered_in_period)) +
-          '</div></div>';
-        html += '</div>';
-        html += sectionHead('Воронка аудитории', 'Путь от подписки на бота до активности в мини-приложении');
-        html += '<div class="funnel">';
-        html +=
-          '<div class="funnel-step"><div class="num">' +
-          esc(fmtNum(funnel.bot_subscribers)) +
-          '</div><div class="lbl">Подписчики бота</div></div>';
-        html +=
-          '<div class="funnel-step"><div class="num">' +
-          esc(fmtNum(funnel.notify_opt_ins)) +
-          '</div><div class="lbl">Уведомления</div></div>';
-        html +=
-          '<div class="funnel-step"><div class="num">' +
-          esc(fmtNum(funnel.unique_commenters)) +
-          '</div><div class="lbl">Комментаторы</div></div>';
-        html +=
-          '<div class="funnel-step"><div class="num">' +
-          esc(fmtNum(funnel.miniapp_users)) +
-          '</div><div class="lbl">Мини-приложение</div></div>';
-        html += '</div>';
-        html += sectionHead('Активность по дням', 'Количество комментариев за каждый день периода');
-        html += '<div class="chart-wrap">';
-        var maxC = 1;
-        ts.forEach(function (pt) {
-          maxC = Math.max(maxC, pt.comments || 0);
-        });
-        ts.forEach(function (pt) {
-          var hPct = Math.round(((pt.comments || 0) / maxC) * 100);
-          html += '<div class="chart-bar-col">';
-          html +=
-            '<div class="chart-bar" style="height:' +
-            esc(String(hPct)) +
-            '%" title="' +
-            esc(String(pt.comments || 0)) +
-            '"></div>';
-          html += '<div class="chart-lbl">' + esc((pt.date || '').slice(5)) + '</div>';
-          html += '</div>';
-        });
-        html += '</div>';
-        html += sectionHead('Каналы', 'Нажмите на канал, чтобы открыть настройки');
-        html += '<div class="channel-cards">';
-        chans.forEach(function (c) {
-          var initials = (c.title || 'CH').slice(0, 2).toUpperCase();
-          var stBadge =
-            c.status === 'pending'
-              ? '<span class="badge badge-warn">Ожидает</span>'
-              : '<span class="badge badge-ok">Активен</span>';
-          html +=
-            '<a class="channel-card" href="#channels" data-chat-id="' +
-            esc(String(c.chat_id)) +
-            '"><div class="channel-card-title"><span class="channel-avatar">' +
-            esc(initials) +
-            '</span><span><strong>' +
-            esc(c.title || 'Канал ' + c.chat_id) +
-            '</strong><span class="channel-card-meta mono">' +
-            esc(String(c.chat_id)) +
-            '</span></span>' +
-            stBadge +
-            '</div><div class="channel-card-meta">' +
-            esc(fmtNum(c.comment_count)) +
-            ' комм. · ' +
-            esc(fmtNum(c.post_count)) +
-            ' постов · ' +
-            esc(fmtNum(c.comments_in_period)) +
-            ' за период' +
-            (c.unanswered_count
-              ? ' · без ответа: ' + esc(fmtNum(c.unanswered_count))
-              : '') +
-            '</div></a>';
-        });
-        if (chans.length === 0) {
-          html += '<p class="muted">Нет подключённых каналов</p>';
-        }
-        html += '</div>';
-        html += sectionHead('Инсайты', 'Автоматические рекомендации по данным периода');
-        html += '<ul class="insights-list">';
-        insights.forEach(function (line) {
-          html += '<li>' + esc(line) + '</li>';
-        });
-        html += '</ul>';
-        html += sectionHead('Лента активности', 'Последние события в системе');
-        html += '<div class="activity-feed">';
-        events.forEach(function (ev) {
-          var label = ACTIVITY_LABELS[ev.type] || ev.type;
-          var ic = activityIconName(ev.type);
-          html += '<div class="activity-item">';
-          html += '<div class="activity-icon"><i data-lucide="' + esc(ic) + '"></i></div>';
-          html += '<div class="activity-body">';
-          html += '<div class="activity-title">' + esc(label) + '</div>';
-          html +=
-            '<div class="activity-meta">' +
-            esc(ev.channel_name || '') +
-            ' · ' +
-            esc(formatRelativeTime(ev.timestamp)) +
-            '</div>';
-          if (ev.preview) {
-            html += '<div class="activity-preview">' + esc(ev.preview) + '</div>';
-          }
-          html += '</div></div>';
-        });
-    if (events.length === 0) {
-      html += '<p class="muted">Событий пока нет</p>';
-    }
-    html += '</div></div></section>';
+    var commentsSeries = ts.map(function (p) { return p.comments || 0; });
+    var subsSeries = ts.map(function (p) { return p.subscribers || 0; });
+    var unanswered = totals.unanswered_comments || 0;
+    var html = '<div class="dash-v2">';
+    html += '<div class="kpi-grid">';
+    html += kpiCard({
+      icon: 'message-square',
+      label: 'Комментарии',
+      value: fmtNum(totals.comments_in_period),
+      sub: 'за ' + periodLabel + ' · всего ' + fmtNum(totals.comments),
+      spark: commentsSeries,
+      route: 'comments',
+    });
+    html += kpiCard({
+      icon: 'message-circle-warning',
+      label: 'Ждут ответа',
+      value: fmtNum(unanswered),
+      sub: unanswered > 0 ? 'из них за период: ' + fmtNum(totals.unanswered_in_period) : 'все комментарии отвечены',
+      tone: unanswered > 0 ? 'warn' : 'ok',
+      route: 'comments-pending',
+    });
+    html += kpiCard({
+      icon: 'reply',
+      label: 'Доля ответов',
+      value: fmtPct(eff.reply_rate || 0),
+      sub: 'ответов админов: ' + fmtNum(totals.admin_replies_in_period),
+    });
+    html += kpiCard({
+      icon: 'users',
+      label: 'Подписчики бота',
+      value: fmtNum(totals.bot_subscribers),
+      delta: totals.subscribers_in_period ? '+' + fmtNum(totals.subscribers_in_period) : '',
+      sub: 'за ' + periodLabel,
+      spark: subsSeries,
+      route: 'users',
+    });
+    html += '</div>';
+    html += '<div class="dash-row dash-row--main">' + renderActivityChart(ts, totals, periodLabel) + renderAttentionPanel(d) + '</div>';
+    html += renderDashChannelsTable(chans);
+    html += '<div class="dash-row dash-row--triple">' +
+      renderActivityFeedPanel(events) +
+      renderInsightsPanel(eff.insights || [], funnel) +
+      renderEffectivenessPanel(eff, periodLabel) +
+      '</div>';
+    html += '</div>';
     return html;
+  }
+
+  function openCommentsFor(chatId, status) {
+    if (chatId != null) commentsChatId = Number(chatId);
+    commentsStatusFilter = status || '';
+    commentsQuery = '';
+    navigate('comments');
+  }
+
+  function bindDashboardV2(root) {
+    if (!root) return;
+    qsa('[data-kpi-route]', root).forEach(function (el) {
+      el.addEventListener('click', function () {
+        var r = el.getAttribute('data-kpi-route');
+        if (r === 'comments-pending') {
+          openCommentsFor(null, 'pending');
+        } else if (r === 'comments') {
+          openCommentsFor(null, '');
+        } else {
+          navigate(r);
+        }
+      });
+    });
+    qsa('[data-attention]', root).forEach(function (el) {
+      el.addEventListener('click', function () {
+        var kind = el.getAttribute('data-attention');
+        var chatId = el.getAttribute('data-chat-id');
+        if (kind === 'comments') {
+          openCommentsFor(chatId, 'pending');
+        } else if (kind === 'channel') {
+          selectedChannelId = Number(chatId);
+          navigate('channels');
+        } else if (kind === 'restricted') {
+          usersFilterStatus = 'restricted';
+          navigate('users');
+        }
+      });
+    });
+    qsa('[data-open-channel]', root).forEach(function (row) {
+      row.addEventListener('click', function () {
+        selectedChannelId = Number(row.getAttribute('data-open-channel'));
+        navigate('channels');
+      });
+    });
   }
 
   function renderTelegramDashboardSection(data) {
@@ -2346,55 +2443,6 @@
     return html;
   }
 
-  function renderAttentionStrip(totals) {
-    var items = [];
-    var unanswered = Number(totals.unanswered_comments) || 0;
-    var pending = Number(totals.channels_pending) || 0;
-    var restricted = Number(totals.restricted_users) || 0;
-    if (unanswered > 0) {
-      items.push({
-        route: 'comments',
-        label: 'Без ответа',
-        value: unanswered,
-        hint: 'комментарии ждут ответа',
-      });
-    }
-    if (pending > 0) {
-      items.push({
-        route: 'channels',
-        label: 'Ожидают прав',
-        value: pending,
-        hint: 'каналы без прав администратора',
-      });
-    }
-    if (restricted > 0) {
-      items.push({
-        route: 'users',
-        label: 'Ограничены',
-        value: restricted,
-        hint: 'пользователи с ограничением',
-      });
-    }
-    if (!items.length) {
-      return '<section class="attention-strip attention-strip-ok"><strong>Сейчас спокойно.</strong> Нет комментариев без ответа, каналов без прав и ограниченных пользователей.</section>';
-    }
-    var html = '<section class="attention-strip"><div class="attention-strip-title">Требует внимания</div><div class="attention-strip-grid">';
-    items.forEach(function (item) {
-      html +=
-        '<button type="button" class="attention-card" data-route="' +
-        esc(item.route) +
-        '"><span class="attention-card-value">' +
-        esc(fmtNum(item.value)) +
-        '</span><span class="attention-card-label">' +
-        esc(item.label) +
-        '</span><span class="attention-card-hint">' +
-        esc(item.hint) +
-        '</span></button>';
-    });
-    html += '</div></section>';
-    return html;
-  }
-
   function renderDashboard(showLoading) {
     var main = qs('#mainContent');
     if (!main) return;
@@ -2412,15 +2460,12 @@
         if (seq !== dashLoadSeq || currentRoute !== 'dashboard') return;
         var d = parts[0];
         var act = parts[1];
-        var html = renderQuickNav();
-        html += renderAttentionStrip(d.totals || {});
-        html += renderMaxDashboardSection(d, act, periodLabel);
-        html += renderHomeBotLauncher();
+        var html = renderMaxDashboardSection(d, act, periodLabel);
         html +=
           '<div id="dashTgSlot" class="dash-loading muted" style="padding:1rem 0">Загрузка метрик Telegram…</div>';
+        html += renderHomeBotLauncher();
         main.innerHTML = html;
-        bindQuickNav(main);
-        bindAttentionStrip(main);
+        bindDashboardV2(main);
         refreshIcons(main);
 
         getJson(tgPath)
@@ -2718,28 +2763,21 @@
           '" data-tab="admins">Администраторы</button>';
         html += '</div>';
         if (channelDetailTab === 'stats') {
-          html += '<div class="stats-grid">';
-          html +=
-            '<div class="stat-card"><div class="label">Подписчики</div><div class="value">' +
-            esc(fmtNum(ch.subscribers)) +
-            '</div></div>';
-          html +=
-            '<div class="stat-card"><div class="label">Посты</div><div class="value">' +
-            esc(fmtNum(ch.post_count)) +
-            '</div></div>';
-          html +=
-            '<div class="stat-card"><div class="label">Комментарии</div><div class="value">' +
-            esc(fmtNum(ch.comment_count)) +
-            '</div></div>';
-          html +=
-            '<div class="stat-card"><div class="label">Без ответа</div><div class="value">' +
-            esc(fmtNum(ch.unanswered_count)) +
-            '</div></div>';
-          html +=
-            '<div class="stat-card"><div class="label">Добавлен</div><div class="value text-sm">' +
-            esc(ch.date_added || '—') +
-            '</div></div>';
+          var chUnanswered = Number(ch.unanswered_count) || 0;
+          html += '<div class="kpi-grid kpi-grid--compact">';
+          html += kpiCard({ icon: 'users', label: 'Подписчики', value: fmtNum(ch.subscribers), sub: 'в канале MAX' });
+          html += kpiCard({ icon: 'file-text', label: 'Посты', value: fmtNum(ch.post_count), sub: 'с подключения бота' });
+          html += kpiCard({ icon: 'message-square', label: 'Комментарии', value: fmtNum(ch.comment_count), sub: 'открыть все', route: 'ch-comments' });
+          html += kpiCard({
+            icon: 'message-circle-warning',
+            label: 'Без ответа',
+            value: fmtNum(chUnanswered),
+            sub: chUnanswered > 0 ? 'перейти к ответам' : 'все отвечены',
+            tone: chUnanswered > 0 ? 'warn' : 'ok',
+            route: chUnanswered > 0 ? 'ch-comments-pending' : '',
+          });
           html += '</div>';
+          html += '<p class="ch-added">Канал подключён ' + esc(fmtDate(ch.date_added)) + '</p>';
           html += '<h3 class="section-title">Последние комментарии</h3>';
           html += renderRecentComments(detail.recent_comments || []);
         } else if (channelDetailTab === 'settings') {
@@ -2758,6 +2796,11 @@
             loadChannelDetail(chatId);
           }, 1400);
         }
+        qsa('[data-kpi-route]', slot).forEach(function (el) {
+          el.addEventListener('click', function () {
+            openCommentsFor(chatId, el.getAttribute('data-kpi-route') === 'ch-comments-pending' ? 'pending' : '');
+          });
+        });
         qsa('#chTabs .tab', slot).forEach(function (t) {
           t.addEventListener('click', function () {
             var nextTab = t.getAttribute('data-tab') || 'stats';
@@ -7107,61 +7150,100 @@
       });
   }
 
+  var commentsSearchTimer = null;
+
+  function commentStatusTabsHtml(counts) {
+    var c = counts || {};
+    var tabs = [
+      { v: '', label: 'Все', n: c.total },
+      { v: 'pending', label: 'Ждут ответа', n: c.pending },
+      { v: 'answered', label: 'Отвечено', n: c.answered },
+    ];
+    return tabs
+      .map(function (t) {
+        return (
+          '<button type="button" class="seg-btn' + (commentsStatusFilter === t.v ? ' active' : '') +
+          (t.v === 'pending' ? ' seg-btn--warn' : '') + '" data-com-status="' + esc(t.v) + '">' +
+          esc(t.label) + (t.n != null ? '<span class="seg-count">' + esc(fmtNum(t.n)) + '</span>' : '') +
+          '</button>'
+        );
+      })
+      .join('');
+  }
+
+  function commentInboxItemHtml(c) {
+    var answered = !!(c.reply && c.reply.text);
+    var user = { name: c.username, user_id: c.user_id, avatar_url: c.avatar_url };
+    var html = '<article class="inbox-item' + (answered ? '' : ' inbox-item--pending') + '">';
+    html += userAvatarHtml(user, 'inbox-avatar');
+    html += '<div class="inbox-main">';
+    html += '<div class="inbox-head"><button type="button" class="inbox-author" data-open-user="' + esc(String(c.user_id)) + '">' +
+      esc(c.username || 'Без имени') + '</button>';
+    if (c.source === 'telegram') html += '<span class="src-tag src-tag--tg">Telegram</span>';
+    if (c.source === 'vk') html += '<span class="src-tag src-tag--vk">VK</span>';
+    html += '<time class="inbox-time" title="' + esc(fmtDateTime(c.timestamp)) + '">' + esc(formatRelativeTime(c.timestamp)) + '</time>';
+    html += answered
+      ? '<span class="status-chip status-chip--ok">Отвечено</span>'
+      : '<span class="status-chip status-chip--warn">Ждёт ответа</span>';
+    html += '</div>';
+    html += '<p class="inbox-text">' + esc(c.text) + '</p>';
+    html += '<div class="inbox-post"><i data-lucide="file-text"></i><span>' + esc(truncateText(c.post_preview || c.post_id, 110)) + '</span></div>';
+    if (answered) {
+      html += '<div class="inbox-reply"><div class="inbox-reply-head"><i data-lucide="corner-down-right"></i>' +
+        esc(c.reply.admin_name || 'Ответ канала') +
+        (c.reply.timestamp ? ' · ' + esc(formatRelativeTime(c.reply.timestamp)) : '') + '</div>' +
+        '<p>' + esc(c.reply.text) + '</p></div>';
+    }
+    html += '</div>';
+    html += '<div class="inbox-actions"><button type="button" class="icon-btn icon-btn--danger" title="Удалить комментарий" aria-label="Удалить комментарий" data-del-com="' +
+      esc(c.comment_id) + '"><i data-lucide="trash-2"></i></button></div>';
+    html += '</article>';
+    return html;
+  }
+
   function renderComments() {
     var main = qs('#mainContent');
     if (!main) return;
     main.innerHTML =
-      '<div class="search-bar">' +
-      '<select class="select" id="com_chat" style="max-width:280px"><option value="">Загрузка каналов…</option></select>' +
-      '<input class="input" id="com_q" placeholder="Поиск" value="' +
-      esc(commentsQuery) +
-      '"/>' +
-      '<select class="select" id="cm_filter_status" style="max-width:160px">' +
-      '<option value="">Все статусы</option>' +
-      '<option value="answered">Отвечено</option>' +
-      '<option value="pending">Ожидает</option>' +
-      '</select>' +
-      '<button type="button" class="btn btn-primary" id="com_load">Показать</button></div>' +
-      '<div id="com_list" class="muted">Загрузка…</div>';
+      '<div class="inbox">' +
+      '<div class="inbox-toolbar">' +
+      '<label class="field-inline"><span>Канал</span><select class="select" id="com_chat"><option value="">Загрузка…</option></select></label>' +
+      '<div class="search-field"><i data-lucide="search"></i><input class="input" id="com_q" type="search" placeholder="Текст, автор или пост" value="' +
+      esc(commentsQuery) + '"/></div>' +
+      '</div>' +
+      '<div class="seg" id="com_tabs" role="tablist">' + commentStatusTabsHtml(null) + '</div>' +
+      '<div id="com_list" class="inbox-list"><div class="inbox-loading">Загрузка…</div></div>' +
+      '</div>';
+    refreshIcons(main);
+    bindCommentStatusTabs(main);
+    var qEl = qs('#com_q', main);
+    if (qEl) {
+      qEl.addEventListener('input', function () {
+        if (commentsSearchTimer) clearTimeout(commentsSearchTimer);
+        commentsSearchTimer = setTimeout(function () {
+          commentsQuery = (qEl.value || '').trim();
+          loadCommentsList();
+        }, 300);
+      });
+    }
     getJson('/channels?summary=1')
       .then(function (data) {
         if (currentRoute !== 'comments') return;
         channelsCache = data.channels || [];
         channelsCacheLight = true;
-        if (!commentsChatId && channelsCache[0]) commentsChatId = channelsCache[0].chat_id;
-        var sel = channelsCache
-          .map(function (c) {
-            return (
-              '<option value="' +
-              esc(String(c.chat_id)) +
-              '"' +
-              (c.chat_id === commentsChatId ? ' selected' : '') +
-              '>' +
-              esc(c.title || String(c.chat_id)) +
-              '</option>'
-            );
-          })
-          .join('');
+        var known = channelsCache.some(function (c) { return c.chat_id === commentsChatId; });
+        if ((!commentsChatId || !known) && channelsCache[0]) commentsChatId = channelsCache[0].chat_id;
         var chatEl = qs('#com_chat', main);
         if (chatEl) {
-          chatEl.innerHTML = sel || '<option value="">Нет каналов</option>';
-        }
-        qs('#com_load', main).addEventListener('click', function () {
-          commentsChatId = Number(qs('#com_chat', main).value);
-          commentsQuery = (qs('#com_q', main).value || '').trim();
-          loadCommentsList();
-        });
-        if (chatEl) {
+          chatEl.innerHTML =
+            channelsCache
+              .map(function (c) {
+                return '<option value="' + esc(String(c.chat_id)) + '"' + (c.chat_id === commentsChatId ? ' selected' : '') + '>' +
+                  esc(c.title || String(c.chat_id)) + '</option>';
+              })
+              .join('') || '<option value="">Нет каналов</option>';
           chatEl.addEventListener('change', function () {
             commentsChatId = Number(chatEl.value);
-            loadCommentsList();
-          });
-        }
-        var statusSel = qs('#cm_filter_status', main);
-        if (statusSel) {
-          statusSel.value = commentsStatusFilter || '';
-          statusSel.addEventListener('change', function () {
-            commentsStatusFilter = statusSel.value;
             loadCommentsList();
           });
         }
@@ -7169,60 +7251,74 @@
           loadCommentsList();
         } else {
           var host = qs('#com_list', main);
-          if (host) host.textContent = 'Нет подключённых каналов';
+          if (host) host.innerHTML = emptyState('radio', 'Нет подключённых каналов', 'Добавьте бота администратором в канал MAX.');
+          refreshIcons(main);
         }
-        refreshIcons(main);
       })
       .catch(function () {
         main.innerHTML = '<p class="muted">Не удалось загрузить каналы</p>';
       });
   }
 
+  function bindCommentStatusTabs(root) {
+    qsa('[data-com-status]', root).forEach(function (b) {
+      b.addEventListener('click', function () {
+        commentsStatusFilter = b.getAttribute('data-com-status') || '';
+        qsa('[data-com-status]', root).forEach(function (x) {
+          x.classList.toggle('active', x === b);
+        });
+        loadCommentsList();
+      });
+    });
+  }
+
   function loadCommentsList() {
     var host = qs('#com_list');
     if (!host || !commentsChatId) return;
-    host.innerHTML = 'Загрузка…';
+    var seq = (loadCommentsList.seq = (loadCommentsList.seq || 0) + 1);
+    host.classList.add('is-loading');
     var q = commentsQuery ? '&q=' + encodeURIComponent(commentsQuery) : '';
     var statusQ = commentsStatusFilter ? '&status=' + encodeURIComponent(commentsStatusFilter) : '';
     getJson('/comments?chat_id=' + encodeURIComponent(String(commentsChatId)) + q + statusQ + '&limit=150')
       .then(function (data) {
+        if (seq !== loadCommentsList.seq) return;
+        host.classList.remove('is-loading');
         var list = data.comments || [];
+        var tabs = qs('#com_tabs');
+        if (tabs && data.counts) {
+          tabs.innerHTML = commentStatusTabsHtml(data.counts);
+          bindCommentStatusTabs(tabs);
+        }
         var html = '';
         if (data.truncated) {
-          html +=
-            '<p class="text-sm muted" style="margin-bottom:8px">Показаны последние ' +
-            esc(String(data.returned || list.length)) +
-            ' из ' +
-            esc(String(data.total_in_channel || list.length)) +
-            ' комментариев. Уточните поиск, чтобы найти остальные.</p>';
+          html += '<p class="inbox-note">Показаны последние ' + esc(fmtNum(data.returned || list.length)) +
+            '. Воспользуйтесь поиском, чтобы найти более ранние.</p>';
         }
         if (!list.length) {
-          html += emptyState('message-square-off', 'Нет комментариев', 'Попробуйте изменить фильтры или выбрать другой канал');
+          html += commentsQuery
+            ? emptyState('search-x', 'Ничего не найдено', 'По запросу «' + commentsQuery + '» комментариев нет.')
+            : commentsStatusFilter === 'pending'
+              ? emptyState('check-circle-2', 'Всё отвечено', 'В этом канале нет комментариев, ожидающих ответа.')
+              : emptyState('message-square-off', 'Комментариев пока нет', 'Они появятся, когда подписчики начнут комментировать посты.');
         } else {
-          html += '<div class="table-wrap"><table><thead><tr>';
-          html += '<th>Пост</th><th>Автор</th><th>Текст</th><th>Время</th><th></th></tr></thead><tbody>';
           list.forEach(function (c) {
-            html += '<tr>';
-            html += '<td style="max-width:160px">' + esc(c.post_preview || c.post_id) + '</td>';
-            html += '<td>' + esc(c.username) + '<div class="mono text-sm muted">' + esc(String(c.user_id)) + '</div></td>';
-            html += '<td>' + esc(c.text) + '</td>';
-            html += '<td class="text-sm">' + esc(c.timestamp) + '</td>';
-            html +=
-              '<td><button type="button" class="btn btn-danger btn-sm" data-del-com="' +
-              esc(c.comment_id) +
-              '">Удалить</button></td>';
-            html += '</tr>';
+            html += commentInboxItemHtml(c);
           });
-          html += '</tbody></table></div>';
         }
         host.innerHTML = html;
+        qsa('[data-open-user]', host).forEach(function (b) {
+          b.addEventListener('click', function () {
+            selectedUserId = Number(b.getAttribute('data-open-user'));
+            navigate('users');
+          });
+        });
         qsa('[data-del-com]', host).forEach(function (b) {
           b.addEventListener('click', function () {
             var id = b.getAttribute('data-del-com');
-            showConfirm('Удалить комментарий?', 'Комментарий будет удалён из базы.', function () {
+            showConfirm('Удалить комментарий?', 'Комментарий будет удалён из базы без возможности восстановления.', function () {
               postJson('/comments/delete', { comment_id: id })
                 .then(function () {
-                  showToast('Удалено', 'success');
+                  showToast('Комментарий удалён', 'success');
                   loadCommentsList();
                 })
                 .catch(function (e) {
@@ -7231,9 +7327,11 @@
             });
           });
         });
-        refreshIcons();
+        refreshIcons(host);
       })
       .catch(function (e) {
+        if (seq !== loadCommentsList.seq) return;
+        host.classList.remove('is-loading');
         host.innerHTML = '<p class="muted">' + esc(e.message || 'Ошибка') + '</p>';
       });
   }
@@ -7628,6 +7726,14 @@
     });
   }
 
+  function refreshUsersList(main) {
+    var filtered = filterUsersList();
+    var listHost = qs('#usersListHost', main);
+    if (listHost) listHost.innerHTML = usersListHtml(filtered);
+    var count = qs('.users-toolbar-count strong', main);
+    if (count) count.textContent = fmtNum(filtered.length);
+  }
+
   function bindUsersPageEvents() {
     var main = qs('#mainContent');
     if (!main) return;
@@ -7639,8 +7745,7 @@
       search.setAttribute('data-bound', '1');
       search.addEventListener('input', function () {
         usersFilterQuery = String(search.value || '');
-        var listHost = qs('#usersListHost', main);
-        if (listHost) listHost.innerHTML = usersListHtml(filterUsersList());
+        refreshUsersList(main);
         bindUsersListItemEvents(main);
         refreshIcons();
       });
@@ -7649,8 +7754,7 @@
       status.setAttribute('data-bound', '1');
       status.addEventListener('change', function () {
         usersFilterStatus = String(status.value || 'all');
-        var listHost = qs('#usersListHost', main);
-        if (listHost) listHost.innerHTML = usersListHtml(filterUsersList());
+        refreshUsersList(main);
         bindUsersListItemEvents(main);
         refreshIcons();
       });
@@ -7659,8 +7763,7 @@
       started.setAttribute('data-bound', '1');
       started.addEventListener('change', function () {
         usersFilterStarted = String(started.value || 'all');
-        var listHost = qs('#usersListHost', main);
-        if (listHost) listHost.innerHTML = usersListHtml(filterUsersList());
+        refreshUsersList(main);
         bindUsersListItemEvents(main);
         refreshIcons();
       });
@@ -7669,8 +7772,7 @@
       channel.setAttribute('data-bound', '1');
       channel.addEventListener('change', function () {
         usersFilterChannel = String(channel.value || 'all');
-        var listHost = qs('#usersListHost', main);
-        if (listHost) listHost.innerHTML = usersListHtml(filterUsersList());
+        refreshUsersList(main);
         bindUsersListItemEvents(main);
         refreshIcons();
       });
@@ -7694,18 +7796,28 @@
         }
         var filtered = filterUsersList();
         var html = '<section class="users-page">';
-        html += '<div class="panel users-toolbar">';
-        html += '<div class="search-bar">';
-        html += '<input id="usersSearch" class="input" placeholder="Поиск по ID, имени, роли, каналу" value="' + esc(usersFilterQuery) + '" />';
-        html += '<select id="usersStatusFilter" class="select"><option value="all"' + (usersFilterStatus === 'all' ? ' selected' : '') + '>Все</option><option value="active"' + (usersFilterStatus === 'active' ? ' selected' : '') + '>Только активные</option><option value="restricted"' + (usersFilterStatus === 'restricted' ? ' selected' : '') + '>Только ограниченные</option></select>';
-        html += '<select id="usersStartedFilter" class="select"><option value="all"' + (usersFilterStarted === 'all' ? ' selected' : '') + '>Все (старт бота)</option><option value="started"' + (usersFilterStarted === 'started' ? ' selected' : '') + '>Бот запускали</option><option value="not_started"' + (usersFilterStarted === 'not_started' ? ' selected' : '') + '>Бот не запускали</option></select>';
-        html += '<select id="usersChannelFilter" class="select">' + usersChannelFilterOptionsHtml() + '</select>';
-        html += '</div>';
         var unansweredUsers = usersCache.filter(function (u) {
           return u.comment_stats && u.comment_stats.unanswered > 0;
         }).length;
         var restrictedUsers = usersCache.filter(function (u) { return u.is_restricted; }).length;
-        html += '<div class="text-sm text-secondary">Всего: ' + esc(String(usersCache.length)) + ', в выдаче: ' + esc(String(filtered.length)) + ' · с комментариями без ответа: ' + esc(String(unansweredUsers)) + ' · ограничены: ' + esc(String(restrictedUsers)) + '</div>';
+        var startedUsers = usersCache.filter(function (u) { return u.started_bot; }).length;
+        html += '<div class="mini-stats">';
+        [
+          { label: 'Всего', v: usersCache.length, icon: 'users' },
+          { label: 'Запустили бота', v: startedUsers, icon: 'bot' },
+          { label: 'Ждут ответа', v: unansweredUsers, icon: 'message-circle-warning', tone: unansweredUsers ? 'warn' : '' },
+          { label: 'Ограничены', v: restrictedUsers, icon: 'user-x', tone: restrictedUsers ? 'danger' : '' },
+        ].forEach(function (m) {
+          html += '<div class="mini-stat' + (m.tone ? ' mini-stat--' + m.tone : '') + '"><i data-lucide="' + esc(m.icon) + '"></i><div><strong>' +
+            esc(fmtNum(m.v)) + '</strong><span>' + esc(m.label) + '</span></div></div>';
+        });
+        html += '</div>';
+        html += '<div class="panel users-toolbar users-toolbar-v2">';
+        html += '<div class="search-field"><i data-lucide="search"></i><input id="usersSearch" class="input" type="search" placeholder="Имя, ID или канал" value="' + esc(usersFilterQuery) + '" /></div>';
+        html += '<select id="usersStatusFilter" class="select" aria-label="Статус"><option value="all"' + (usersFilterStatus === 'all' ? ' selected' : '') + '>Любой статус</option><option value="active"' + (usersFilterStatus === 'active' ? ' selected' : '') + '>Активные</option><option value="restricted"' + (usersFilterStatus === 'restricted' ? ' selected' : '') + '>Ограниченные</option></select>';
+        html += '<select id="usersStartedFilter" class="select" aria-label="Бот"><option value="all"' + (usersFilterStarted === 'all' ? ' selected' : '') + '>Бот: все</option><option value="started"' + (usersFilterStarted === 'started' ? ' selected' : '') + '>Запускали бота</option><option value="not_started"' + (usersFilterStarted === 'not_started' ? ' selected' : '') + '>Не запускали</option></select>';
+        html += '<select id="usersChannelFilter" class="select" aria-label="Канал">' + usersChannelFilterOptionsHtml() + '</select>';
+        html += '<span class="users-toolbar-count">Найдено: <strong>' + esc(fmtNum(filtered.length)) + '</strong></span>';
         html += '</div>';
         html += '<div class="panel panel-flush users-split">';
         html += '<aside class="users-list-pane"><div id="usersListHost" class="users-list-host">' + usersListHtml(filtered) + '</div></aside>';
