@@ -46,7 +46,9 @@ import {
 } from '../services/commentDeadLetterStore'
 import { ackUserIncident, countOpenUserIncidents, listOpenUserIncidents } from '../services/userIncidentStore'
 import { getUserVisibleReady } from '../services/userVisibleHealth'
-import { postStore } from '../services/postStore'
+import { isPostCommentsClosedInMax, postStore } from '../services/postStore'
+import { commentsClosedInMaxMessage } from '../services/commentsBookingService'
+import { propagateChannelReply } from '../services/channelReplyService'
 import { stateManager } from '../services/stateManager'
 import { subscriberStore } from '../services/subscriberStore'
 import { channelSubscriberSnapshotStore } from '../services/channelSubscriberSnapshotStore'
@@ -84,7 +86,11 @@ import {
   listForwardQueueJobViews,
 } from '../services/tgChainForwardQueue'
 import { createTelegramProxyRouter } from './telegramProxyRoutes'
-import { buildDashboardAnalytics, parseDashboardPeriodDays } from '../services/analyticsService'
+import {
+  buildAdminNavCounts,
+  buildDashboardAnalytics,
+  parseDashboardPeriodDays,
+} from '../services/analyticsService'
 import { integrationsStore } from '../services/integrationsStore'
 import { parseAdminLogLine, formatAdminLogExtra, type AdminLogEntry, type AdminLogLevel } from '../utils/adminLogFormat'
 import { resolveTgChainChannelFields, repairStaleTgChainBotTokens } from '../services/tgChainChannelRef'
@@ -1364,6 +1370,58 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
       }
     }
     res.json({ ok: true })
+  })
+
+  secured.post('/comments/reply', async (req, res) => {
+    const body = req.body
+    const id = isRecord(body) ? parseNonEmptyString(body.comment_id) : null
+    const rawText = isRecord(body) && typeof body.text === 'string' ? body.text.trim() : ''
+    if (!id || rawText === '') {
+      res.status(400).json({ error: 'Укажите комментарий и текст ответа' })
+      return
+    }
+    if (rawText.length > 4000) {
+      res.status(400).json({ error: 'Ответ длиннее 4000 символов' })
+      return
+    }
+    let text = rawText
+    try {
+      text = rawText.normalize('NFKC')
+    } catch {
+      /* keep raw */
+    }
+    const existing = commentStore.getComment(id)
+    const post = existing ? postStore.getPost(existing.post_id) : undefined
+    if (!existing || !post) {
+      res.status(404).json({ error: 'Комментарий не найден' })
+      return
+    }
+    if (isPostCommentsClosedInMax(post)) {
+      res.status(403).json({ error: commentsClosedInMaxMessage(post.comments_booked_by) })
+      return
+    }
+    const channelTitle = channelRegistry.getChannel(post.chat_id)?.title?.trim() || 'Канал'
+    const updated = commentStore.addReply(id, text, channelTitle, [], 'администратор')
+    if (!updated) {
+      res.status(404).json({ error: 'Комментарий не найден' })
+      return
+    }
+    res.json({ ok: true, reply: updated.reply ?? null })
+    await propagateChannelReply(deps.bot, {
+      comment: updated,
+      post,
+      channelChatId: post.chat_id,
+      replyText: text,
+      replyPhotoUrls: [],
+      logContext: 'POST /api/admin/comments/reply',
+    })
+  })
+
+  secured.get('/nav-counts', (_req, res) => {
+    res.json({
+      ...buildAdminNavCounts(),
+      restricted_users: disabledAdminStore.getAllDisabledUserIds().length,
+    })
   })
 
   secured.get('/db-stats', (_req, res) => {

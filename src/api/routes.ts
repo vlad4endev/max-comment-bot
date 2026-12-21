@@ -40,12 +40,12 @@ import {
   listPendingBookings,
   resolveSinceIso,
 } from '../services/homeOverviewService'
-import { notifyUserAboutMiniappReply, syncAdminCommentNotification } from '../services/notificationService'
+import { syncAdminCommentNotification } from '../services/notificationService'
 import { notifyAdminsAboutNewComment } from '../services/commentAdminNotify'
 import { syncTelegramAdminCommentNotification } from '../services/telegramAdminNotificationService'
+import { propagateChannelReply } from '../services/channelReplyService'
 import {
   deleteMaxCommentInTelegram,
-  syncAdminReplyToTelegramThread,
   syncEditedMaxCommentToTelegram,
   syncMaxCommentToTelegramThread,
 } from '../services/telegramThreadReplySync'
@@ -3030,37 +3030,13 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     res.json(toWireComment(enriched ?? updated))
 
     // Синхронизация копий и уведомления — после ответа админу.
-    void syncAdminReplyToTelegramThread(deps.bot, updated, post).catch((err: unknown) => {
-      logger.warn('POST /api/reply: sync TG thread failed', { commentId, err })
-    })
-
-    try {
-      await syncAdminCommentNotification(deps.bot, updated, post.post_id, chatId)
-    } catch (err: unknown) {
-      logger.warn('POST /api/reply: sync admin notification failed', { commentId, err })
-    }
-    try {
-      await syncTelegramAdminCommentNotification({
-        comment: updated,
-        postId: post.post_id,
-        channelChatId: chatId,
-        messageMid: post.message_mid,
-      })
-    } catch (err: unknown) {
-      logger.warn('POST /api/reply: sync TG admin notification failed', { commentId, err })
-    }
-
-    void notifyUserAboutMiniappReply(deps.bot, {
-      userId: Number(updated.user_id),
-      commentId: updated.comment_id,
-      postText: post.text,
-      userCommentText: updated.text,
-      adminReplyText: adminText,
-      adminReplyPhotoUrls: replyPhotoUrls,
-      postId: post.post_id,
+    await propagateChannelReply(deps.bot, {
+      comment: updated,
+      post,
       channelChatId: chatId,
-    }).catch((err: unknown) => {
-      logger.warn('POST /api/reply: notify user failed', { commentId, err })
+      replyText: adminText,
+      replyPhotoUrls,
+      logContext: 'POST /api/reply',
     })
   })
 

@@ -348,6 +348,17 @@ export function buildDashboardAnalytics(periodDays: DashboardPeriodDays): Dashbo
   }
 }
 
+/** Лёгкие счётчики для бейджей меню админки (без тяжёлых JOIN дашборда). */
+export function buildAdminNavCounts(): { unanswered_comments: number; channels_pending: number } {
+  let channelsPending = 0
+  for (const ch of channelRegistry.getAllChannels()) {
+    if (ch.type === 'channel' && stateManager.isChannelPendingAdminRights(ch.chat_id)) {
+      channelsPending += 1
+    }
+  }
+  return { unanswered_comments: countUnanswered(getDb(), null), channels_pending: channelsPending }
+}
+
 function countUnanswered(db: ReturnType<typeof getDb>, cutoff: string | null): number {
   if (!cutoff) {
     return (
