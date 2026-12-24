@@ -1,3 +1,4 @@
+import { getDb } from '../db/database'
 import { logger } from '../utils/logger'
 
 export interface UserState {
@@ -24,6 +25,7 @@ export class StateManager {
    * Used to DM the user during onboarding when `bot_added` does not include a reliable inviter.
    */
   private readonly userPrivateChatIdByUserId = new Map<number, number>()
+  private privateChatsLoaded = false
 
   /**
    * Channel `chat_id` values where the bot was added but is not yet admin/owner — awaiting rights or `/connect`.
@@ -87,13 +89,29 @@ export class StateManager {
    * Remembers the user's private chat id after `bot_started` so the bot can DM them later.
    */
   setUserPrivateChatId(userId: number, privateChatId: number): void {
+    if (!Number.isInteger(userId) || userId <= 0 || !Number.isInteger(privateChatId) || privateChatId === 0) {
+      return
+    }
+    this.ensurePrivateChatsLoaded()
     this.userPrivateChatIdByUserId.set(userId, privateChatId)
+    try {
+      getDb()
+        .prepare(
+          `INSERT INTO user_private_chats (user_id, chat_id, updated_at)
+           VALUES (?, ?, datetime('now'))
+           ON CONFLICT(user_id) DO UPDATE SET chat_id = excluded.chat_id, updated_at = excluded.updated_at`,
+        )
+        .run(userId, privateChatId)
+    } catch (err: unknown) {
+      logger.warn('stateManager: persist private chat id failed', { userId, privateChatId, err })
+    }
   }
 
   /**
    * Returns the private dialog chat id previously stored for this user, if any.
    */
   getUserPrivateChatId(userId: number): number | undefined {
+    this.ensurePrivateChatsLoaded()
     return this.userPrivateChatIdByUserId.get(userId)
   }
 
@@ -101,7 +119,32 @@ export class StateManager {
    * Removes remembered private dialog chat id for this user.
    */
   clearUserPrivateChatId(userId: number): void {
+    this.ensurePrivateChatsLoaded()
     this.userPrivateChatIdByUserId.delete(userId)
+    try {
+      getDb().prepare('DELETE FROM user_private_chats WHERE user_id = ?').run(userId)
+    } catch (err: unknown) {
+      logger.warn('stateManager: delete private chat id failed', { userId, err })
+    }
+  }
+
+  private ensurePrivateChatsLoaded(): void {
+    if (this.privateChatsLoaded) {
+      return
+    }
+    this.privateChatsLoaded = true
+    try {
+      const rows = getDb()
+        .prepare('SELECT user_id, chat_id FROM user_private_chats')
+        .all() as Array<{ user_id: number; chat_id: number }>
+      for (const row of rows) {
+        if (Number.isInteger(row.user_id) && row.user_id > 0 && Number.isInteger(row.chat_id) && row.chat_id !== 0) {
+          this.userPrivateChatIdByUserId.set(row.user_id, row.chat_id)
+        }
+      }
+    } catch (err: unknown) {
+      logger.warn('stateManager: load private chat ids failed', { err })
+    }
   }
 
   /**

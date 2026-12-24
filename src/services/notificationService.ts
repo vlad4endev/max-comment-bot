@@ -4,13 +4,22 @@ import type { ChatMember, ImageAttachmentRequest } from '@maxhub/max-bot-api/typ
 
 import { config } from '../config'
 import { channelNotifyLinkStore } from './channelNotifyLinkStore'
+import { profilePairingForPlatformUser } from './channelLinkAdminTeamSync'
+import {
+  resolveCommentAuthorNotifyTargets,
+  type CommentAuthorNotifyTargets,
+} from './commentReplyNotifyTargets'
 import type { Comment } from './commentStore'
 import { commentStore } from './commentStore'
 import { subscriberStore } from './subscriberStore'
+import { telegramBotUserStore } from './telegramBotUserStore'
 import { buildMiniAppUrl, isMiniAppOpenUrlConfigured, postStore } from './postStore'
 import { resolveCanonicalChannelChatId } from './resolveChannelChatId'
+import { resolveTelegramBotToken } from './resolveTelegramBotToken'
 import { stateManager } from './stateManager'
 import { resolveMiniappUploadPath } from '../utils/miniappUploads'
+import { callTelegramBotApi } from '../utils/telegramRateLimiter'
+import { withTelegramMiniappPlatform } from '../utils/telegramMiniAppUrl'
 import { logger } from '../utils/logger'
 
 export interface AdminNotificationSendResult {
@@ -413,52 +422,15 @@ export async function syncAdminCommentNotification(
   }
 }
 
-/**
- * Шлёт пользователю DM об ответе канала на комментарий (кнопка «Открыть»). Ошибки доставки логируются.
- */
-export async function notifyUserAboutMiniappReply(
-  bot: Bot,
-  input: {
-    userId: number
-    commentId: string
-    postText: string
-    userCommentText: string
-    adminReplyText: string
-    adminReplyPhotoUrls?: string[]
-    postId: string
-    channelChatId: number
-  },
-): Promise<void> {
-  const userId = parseNotifyUserId(input.userId)
-  if (userId === null) {
-    logger.warn('notifyUserAboutMiniappReply: invalid userId', {
-      userId: input.userId,
-      commentId: input.commentId,
-    })
-    return
-  }
+export { resolveCommentAuthorNotifyTargets }
+export type { CommentAuthorNotifyTargets }
 
-  logger.info('notifyUserAboutMiniappReply: attempting', {
-    userId,
-    commentId: input.commentId,
-    isSubscriber: subscriberStore.hasSubscriber(userId),
-    commentText: input.userCommentText.slice(0, 50),
-  })
-
-  if (!subscriberStore.hasSubscriber(userId)) {
-    return
-  }
-  if (!isMiniAppOpenUrlConfigured()) {
-    logger.warn('notifyUserAboutMiniappReply: BOT_NICKNAME / MINI_APP_URL not set for Mini App links')
-    return
-  }
-  const openUrl = buildMiniAppUrl(
-    input.postId,
-    input.channelChatId,
-    undefined,
-    resolveMessageMidForPostId(input.postId),
-  )
-  const keyboard = Keyboard.inlineKeyboard([[Keyboard.button.link('Открыть', openUrl)]])
+function buildCommentReplyNotificationText(input: {
+  postText: string
+  userCommentText: string
+  adminReplyText: string
+  adminReplyPhotoUrls?: string[]
+}): string {
   const postPreview = input.postText.slice(0, 60)
   const commentPreview = input.userCommentText.slice(0, 60)
   const replyPreview = input.adminReplyText.slice(0, 80)
@@ -472,24 +444,300 @@ export async function notifyUserAboutMiniappReply(
         ? `Ответ канала: 📷 Фото (${replyPhotoCount})`
         : 'Ответ канала'
   const photoSuffix = replyPhotoCount > 0 ? `\nФото в ответе: ${replyPhotoCount}` : ''
-  const message =
+  return (
     `💬 Вам ответили на комментарий\n\n` +
     `Пост: «${postPreview}»\n` +
     `Ваш комментарий: «${commentPreview}»\n\n` +
     `${replyBody}${photoSuffix}`
+  )
+}
 
+/**
+ * Личка автору комментария: `sendMessageToUser`, при отсутствии диалога — сохранённый private chat.
+ * Если MAX отвергает кнопку или фото, повтор без вложений, чтобы текст ответа всё равно дошёл.
+ */
+/** Личное сообщение пользователю MAX с запасной отправкой в сохранённый диалог. */
+export async function sendUserDirectMessage(
+  bot: Bot,
+  userId: number,
+  message: string,
+  extra?: SendMessageExtra,
+): Promise<void> {
+  await sendCommentAuthorMaxMessage(bot, userId, message, extra)
+}
+
+async function sendCommentAuthorMaxMessage(
+  bot: Bot,
+  userId: number,
+  message: string,
+  extra?: SendMessageExtra,
+): Promise<void> {
+  const attempts: Array<SendMessageExtra | undefined> = [extra]
+  if (extra?.attachments && extra.attachments.length > 0) {
+    const keyboardOnly = extra.attachments.filter(
+      (item) => typeof item === 'object' && item !== null && (item as { type?: string }).type === 'inline_keyboard',
+    )
+    if (keyboardOnly.length > 0 && keyboardOnly.length !== extra.attachments.length) {
+      attempts.push({ attachments: keyboardOnly })
+    }
+    attempts.push(undefined)
+  }
+
+  let lastErr: unknown
+  for (const attempt of attempts) {
+    try {
+      await bot.api.sendMessageToUser(userId, message, attempt)
+      return
+    } catch (err: unknown) {
+      lastErr = err
+      if (!isDialogNotFoundError(err)) {
+        continue
+      }
+      const privateChatId = stateManager.getUserPrivateChatId(userId)
+      if (privateChatId === undefined) {
+        throw err
+      }
+      try {
+        await bot.api.sendMessageToChat(privateChatId, message, attempt)
+        return
+      } catch (chatErr: unknown) {
+        lastErr = chatErr
+      }
+    }
+  }
+  throw lastErr
+}
+
+function buildTelegramCommentReplyOpenUrl(input: {
+  postId: string
+  channelChatId: number
+}): string | null {
+  const base = config.miniAppUrl?.trim()
+  if (!base) {
+    return null
+  }
   try {
-    const replyImages = await buildMiniappImageAttachments(bot, input.adminReplyPhotoUrls)
-    await bot.api.sendMessageToUser(userId, message, {
-      attachments: [...replyImages, keyboard],
+    const url = new URL(base)
+    url.searchParams.set('post_id', input.postId)
+    url.searchParams.set('chat_id', String(input.channelChatId))
+    const messageMid = resolveMessageMidForPostId(input.postId)
+    if (messageMid) {
+      url.searchParams.set('message_mid', messageMid)
+    }
+    return withTelegramMiniappPlatform(url.toString())
+  } catch {
+    return null
+  }
+}
+
+async function sendCommentAuthorTelegramMessage(
+  telegramUserId: number,
+  message: string,
+  input: { postId: string; channelChatId: number },
+): Promise<void> {
+  const token = resolveTelegramBotToken()
+  if (!token) {
+    throw new Error('telegram bot token is not configured')
+  }
+  const openUrl = buildTelegramCommentReplyOpenUrl({
+    postId: input.postId,
+    channelChatId: input.channelChatId,
+  })
+  const payload: Record<string, unknown> = {
+    chat_id: telegramUserId,
+    text: message,
+  }
+  if (openUrl) {
+    payload.reply_markup = {
+      inline_keyboard: [[{ text: 'Открыть', web_app: { url: openUrl } }]],
+    }
+  }
+  const data = await callTelegramBotApi<{ ok: boolean; description?: string }>(
+    token,
+    'sendMessage',
+    payload,
+    { method: 'sendMessage', chatId: telegramUserId },
+  )
+  if (!data.ok) {
+    if (openUrl) {
+      const retry = await callTelegramBotApi<{ ok: boolean; description?: string }>(
+        token,
+        'sendMessage',
+        { chat_id: telegramUserId, text: message },
+        { method: 'sendMessage', chatId: telegramUserId },
+      )
+      if (retry.ok) {
+        return
+      }
+      throw new Error(retry.description ?? 'Telegram sendMessage failed')
+    }
+    throw new Error(data.description ?? 'Telegram sendMessage failed')
+  }
+}
+
+/**
+ * Шлёт автору комментария уведомление об ответе канала в MAX и/или Telegram.
+ * Ошибки доставки логируются и не откатывают уже сохранённый ответ.
+ */
+export async function notifyUserAboutMiniappReply(
+  bot: Bot,
+  input: {
+    userId: number
+    commentId: string
+    postText: string
+    userCommentText: string
+    adminReplyText: string
+    adminReplyPhotoUrls?: string[]
+    postId: string
+    channelChatId: number
+    commentSource?: Comment['source']
+    authorPlatform?: Comment['author_platform']
+  },
+): Promise<void> {
+  const userId = parseNotifyUserId(input.userId)
+  if (userId === null) {
+    logger.warn('notifyUserAboutMiniappReply: invalid userId', {
+      userId: input.userId,
+      commentId: input.commentId,
     })
-    logger.info('notifyUserAboutMiniappReply: delivered', { userId, commentId: input.commentId })
-  } catch (err: unknown) {
-    const apiErr = loggableApiError(err)
+    return
+  }
+
+  let targets = resolveCommentAuthorNotifyTargets({
+    userId,
+    source: input.commentSource,
+    authorPlatform: input.authorPlatform,
+  })
+  // Старые комментарии из Telegram Mini App сохранялись без платформы автора.
+  // Если MAX-бот этого человека не знает, а Telegram-бот уже открывали — пишем в Telegram.
+  if (
+    targets.maxUserId != null &&
+    input.authorPlatform == null &&
+    input.commentSource !== 'telegram' &&
+    input.commentSource !== 'vk' &&
+    telegramBotUserStore.hasStarted(userId) &&
+    !subscriberStore.hasSubscriber(userId)
+  ) {
+    targets = { maxUserId: null, telegramUserId: userId }
+  }
+  if (input.commentSource === 'vk') {
+    logger.info('notifyUserAboutMiniappReply: skip VK comment author', {
+      userId,
+      commentId: input.commentId,
+    })
+    return
+  }
+  const message = buildCommentReplyNotificationText(input)
+
+  logger.info('notifyUserAboutMiniappReply: attempting', {
+    userId,
+    commentId: input.commentId,
+    maxUserId: targets.maxUserId,
+    telegramUserId: targets.telegramUserId,
+    isSubscriber: targets.maxUserId != null ? subscriberStore.hasSubscriber(targets.maxUserId) : false,
+    commentText: input.userCommentText.slice(0, 50),
+  })
+
+  let delivered = false
+
+  if (targets.maxUserId != null) {
+    if (!isMiniAppOpenUrlConfigured()) {
+      logger.warn('notifyUserAboutMiniappReply: BOT_NICKNAME / MINI_APP_URL not set — sending text without Mini App button')
+    }
+    const extra: SendMessageExtra | undefined = isMiniAppOpenUrlConfigured()
+      ? {
+          attachments: [
+            ...(await buildMiniappImageAttachments(bot, input.adminReplyPhotoUrls)),
+            Keyboard.inlineKeyboard([
+              [
+                Keyboard.button.link(
+                  'Открыть',
+                  buildMiniAppUrl(
+                    input.postId,
+                    input.channelChatId,
+                    undefined,
+                    resolveMessageMidForPostId(input.postId),
+                  ),
+                ),
+              ],
+            ]),
+          ],
+        }
+      : undefined
+    try {
+      await sendCommentAuthorMaxMessage(bot, targets.maxUserId, message, extra)
+      delivered = true
+      logger.info('notifyUserAboutMiniappReply: delivered', {
+        userId: targets.maxUserId,
+        platform: 'max',
+        commentId: input.commentId,
+      })
+    } catch (err: unknown) {
+      logger.warn('notifyUserAboutMiniappReply: MAX delivery failed', {
+        userId: targets.maxUserId,
+        commentId: input.commentId,
+        ...loggableApiError(err),
+      })
+    }
+  }
+
+  if (!delivered) {
+    const telegramFallback =
+      targets.telegramUserId ??
+      profilePairingForPlatformUser(
+        targets.maxUserId != null ? 'max' : 'telegram',
+        userId,
+      ).tg_user_id ??
+      (telegramBotUserStore.hasStarted(userId) ? userId : null)
+    if (telegramFallback != null) {
+      try {
+        await sendCommentAuthorTelegramMessage(telegramFallback, message, {
+          postId: input.postId,
+          channelChatId: input.channelChatId,
+        })
+        delivered = true
+        logger.info('notifyUserAboutMiniappReply: delivered', {
+          userId: telegramFallback,
+          platform: 'telegram',
+          commentId: input.commentId,
+        })
+      } catch (err: unknown) {
+        logger.warn('notifyUserAboutMiniappReply: Telegram delivery failed', {
+          userId: telegramFallback,
+          commentId: input.commentId,
+          err: err instanceof Error ? err.message : String(err),
+        })
+      }
+    }
+  }
+
+  if (!delivered && targets.telegramUserId != null) {
+    const pairedMax = profilePairingForPlatformUser('telegram', targets.telegramUserId).max_user_id
+    if (pairedMax != null) {
+      try {
+        await sendCommentAuthorMaxMessage(bot, pairedMax, message)
+        delivered = true
+        logger.info('notifyUserAboutMiniappReply: delivered', {
+          userId: pairedMax,
+          platform: 'max',
+          commentId: input.commentId,
+        })
+      } catch (err: unknown) {
+        logger.warn('notifyUserAboutMiniappReply: paired MAX delivery failed', {
+          userId: pairedMax,
+          commentId: input.commentId,
+          ...loggableApiError(err),
+        })
+      }
+    }
+  }
+
+  if (!delivered) {
     logger.warn('notifyUserAboutMiniappReply: could not deliver', {
       userId,
       commentId: input.commentId,
-      ...apiErr,
+      maxUserId: targets.maxUserId,
+      telegramUserId: targets.telegramUserId,
     })
   }
 }

@@ -90,6 +90,12 @@ function initSchema(targetDb: Database.Database): void {
       created_at  TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS user_private_chats (
+      user_id     INTEGER PRIMARY KEY,
+      chat_id     INTEGER NOT NULL,
+      updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS forwarding_configs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       tg_channel TEXT NOT NULL,

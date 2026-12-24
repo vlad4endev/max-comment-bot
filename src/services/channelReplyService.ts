@@ -45,16 +45,20 @@ export async function propagateChannelReply(
     logger.warn(`${logContext}: sync TG admin notification failed`, { commentId, err })
   }
 
-  void notifyUserAboutMiniappReply(bot, {
-    userId: Number(comment.user_id),
-    commentId,
-    postText: post.text,
-    userCommentText: comment.text,
-    adminReplyText: input.replyText,
-    adminReplyPhotoUrls: input.replyPhotoUrls,
-    postId: post.post_id,
-    channelChatId,
-  }).catch((err: unknown) => {
+  try {
+    await notifyUserAboutMiniappReply(bot, {
+      userId: Number(comment.user_id),
+      commentId,
+      postText: post.text,
+      userCommentText: comment.text,
+      adminReplyText: input.replyText,
+      adminReplyPhotoUrls: input.replyPhotoUrls,
+      postId: post.post_id,
+      channelChatId: post.chat_id,
+      commentSource: comment.source,
+      authorPlatform: comment.author_platform,
+    })
+  } catch (err: unknown) {
     logger.warn(`${logContext}: notify user failed`, { commentId, err })
-  })
+  }
 }
