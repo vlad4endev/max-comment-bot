@@ -43,7 +43,7 @@ import {
   listSupplementalTelegramAdminsForMaxChannel,
   resolvePrimaryTelegramChannelChatIdForMax,
 } from '../services/maxChannelTelegramAdminInvite'
-import { syncAdminCommentNotification } from '../services/notificationService'
+import { sendUserDirectMessage, syncAdminCommentNotification } from '../services/notificationService'
 import type { Post } from '../services/postStore'
 import { isPostCommentsClosedInMax, postStore } from '../services/postStore'
 import { resolveCanonicalChannelChatId } from '../services/resolveChannelChatId'
@@ -686,7 +686,11 @@ export function createChannelPanelRouter(deps: ChannelPanelRouterDeps): express.
     }
     const title = channelRegistry.getChannel(access.chatId)?.title?.trim() || 'канала'
     try {
-      await deps.bot.api.sendMessageToUser(userId, `✉️ Сообщение от администратора канала «${title}»:\n\n${text}`)
+      await sendUserDirectMessage(
+        deps.bot,
+        userId,
+        `✉️ Сообщение от администратора канала «${title}»:\n\n${text}`,
+      )
       logger.info('channel-panel: message sent', { chatId: access.chatId, userId, by: actor.userId })
       res.json({ ok: true })
     } catch (err: unknown) {

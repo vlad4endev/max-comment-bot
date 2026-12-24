@@ -181,6 +181,8 @@ async function handleTgReplyToMaxComment(
       adminReplyText: text,
       postId: post.post_id,
       channelChatId: maxChatId,
+      commentSource: updated.source,
+      authorPlatform: updated.author_platform,
     })
   } catch (err: unknown) {
     logger.warn('[tgCommentSync] notify user about TG admin reply failed', {

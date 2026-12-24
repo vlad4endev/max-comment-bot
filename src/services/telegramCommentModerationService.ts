@@ -280,6 +280,8 @@ async function performCommentReply(
     adminReplyText: trimmed,
     postId: ctx.post.post_id,
     channelChatId: ctx.maxChatId,
+    commentSource: updated.source,
+    authorPlatform: updated.author_platform,
   })
 
   return { ok: true }
