@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 
 import { getDb } from '../db/database'
+import { zonedLocalToUtc, zonedParts } from './autopostSchedule'
 
 const MAX_SCAN_ROWS = 500
 const SNIPPET_LEN = 180
@@ -88,6 +89,8 @@ export interface PendingBookingsOptions {
    * синхронный: без снимка каждый запрос каждого админа блокирует event loop заново.
    */
   cacheTtlMs?: number
+  /** Верхняя граница окна броней (не включая). Брони с этого момента относятся к следующему дню. */
+  untilIso?: string
 }
 
 /** Верхняя граница общего снимка: защита памяти при аномальном потоке комментариев. */
@@ -104,8 +107,10 @@ function scanPendingSnapshot(
   sinceIso: string,
   sources: readonly BookingSource[],
   db: Database.Database,
+  untilIso?: string,
 ): PendingBooking[] {
   const sourcePlaceholders = sources.map(() => '?').join(', ')
+  const untilClause = untilIso ? 'AND c.timestamp < ?' : ''
   const rows = db
     .prepare(
       `SELECT c.comment_id, c.post_id, c.user_id, c.username, c.text, c.timestamp, c.data,
@@ -116,6 +121,7 @@ function scanPendingSnapshot(
        FROM comments c
        INNER JOIN posts p ON p.post_id = c.post_id
        WHERE c.timestamp >= ?
+         ${untilClause}
          AND COALESCE(c.source, 'max') IN (${sourcePlaceholders})
          AND CASE WHEN json_valid(c.data) THEN COALESCE(json_extract(c.data, '$.posted_as_channel'), 0) ELSE 0 END != 1
          AND c.comment_id = (
@@ -126,7 +132,7 @@ function scanPendingSnapshot(
        ORDER BY c.timestamp DESC
        LIMIT ${GLOBAL_SCAN_LIMIT}`,
     )
-    .all(sinceIso, ...sources) as PendingRow[]
+    .all(...(untilIso ? [sinceIso, untilIso, ...sources] : [sinceIso, ...sources])) as PendingRow[]
 
   const out: PendingBooking[] = []
   for (const row of rows) {
@@ -181,22 +187,23 @@ function getPendingSnapshot(
   sources: readonly BookingSource[],
   ttlMs: number,
   db: Database.Database,
+  untilIso?: string,
 ): PendingBooking[] {
   if (ttlMs <= 0) {
-    return scanPendingSnapshot(sinceIso, sources, db)
+    return scanPendingSnapshot(sinceIso, sources, db, untilIso)
   }
   let perDb = snapshotsByDb.get(db)
   if (!perDb) {
     perDb = new Map()
     snapshotsByDb.set(db, perDb)
   }
-  const key = `${sinceIso}|${[...sources].sort().join(',')}`
+  const key = `${sinceIso}|${untilIso ?? ''}|${[...sources].sort().join(',')}`
   const now = Date.now()
   const hit = perDb.get(key)
   if (hit && now - hit.at < ttlMs) {
     return hit.items
   }
-  const items = scanPendingSnapshot(sinceIso, sources, db)
+  const items = scanPendingSnapshot(sinceIso, sources, db, untilIso)
   if (perDb.size > 50) {
     for (const [k, v] of perDb) {
       if (now - v.at >= ttlMs) perDb.delete(k)
@@ -208,7 +215,7 @@ function getPendingSnapshot(
 }
 
 /**
- * Брони с `since` без ответа админа. Бронь — первый не-канальный комментарий под постом;
+ * Брони с `since` (и до `untilIso`, если задан) без ответа админа. Бронь — первый не-канальный комментарий под постом;
  * платформа брони — платформа этого комментария (MAX или Telegram). Брони ВКонтакте не учитываются.
  * Ответ из любой платформы (ответ в MAX или в TG-обсуждении) снимает бронь.
  *
@@ -226,7 +233,7 @@ export function listPendingBookings(
   if (sources.length === 0 || ids.size === 0) {
     return []
   }
-  const snapshot = getPendingSnapshot(sinceIso, sources, options.cacheTtlMs ?? 0, db)
+  const snapshot = getPendingSnapshot(sinceIso, sources, options.cacheTtlMs ?? 0, db, options.untilIso)
   const out: PendingBooking[] = []
   for (const b of snapshot) {
     if (!ids.has(Math.abs(b.chat_id))) continue
@@ -303,4 +310,62 @@ export function resolveSinceIso(raw: unknown, now: Date = new Date()): string {
   const minMs = now.getTime() - 36 * 3600 * 1000
   const clamped = Math.min(Math.max(parsed.getTime(), minMs), now.getTime())
   return new Date(clamped).toISOString()
+}
+
+/** Магазины работают до 20:00: бронь до этого часа видна в тот же день, позже — на следующий. */
+export const BOOKING_DAY_CUTOFF_HOUR = 20
+const BOOKING_DAY_TZ = 'Europe/Moscow'
+const HOUR_MS = 3600 * 1000
+
+export interface BookingWindow {
+  sinceIso: string
+  untilIso: string
+}
+
+function parseIsoDate(raw: unknown): Date | null {
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    return null
+  }
+  const parsed = new Date(raw)
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+function moscowBookingWindow(now: Date): BookingWindow {
+  const parts = zonedParts(now, BOOKING_DAY_TZ)
+  const until = zonedLocalToUtc(parts.year, parts.month, parts.day, BOOKING_DAY_CUTOFF_HOUR, 0, BOOKING_DAY_TZ)
+  return {
+    sinceIso: new Date(until.getTime() - 24 * HOUR_MS).toISOString(),
+    untilIso: until.toISOString(),
+  }
+}
+
+/**
+ * Окно неотвеченных броней для текущего календарного дня клиента.
+ * `since` — локальная полночь, `until` — локальные 20:00. Брони с `until` и позже
+ * в это окно не входят и появляются после следующей полуночи.
+ */
+export function resolveBookingWindow(
+  rawSince: unknown,
+  rawUntil: unknown,
+  now: Date = new Date(),
+): BookingWindow {
+  const since = parseIsoDate(rawSince)
+  const until = parseIsoDate(rawUntil)
+  const minMs = now.getTime() - 36 * HOUR_MS
+  const maxUntilMs = now.getTime() + 28 * HOUR_MS
+
+  let cutoff: Date | null = null
+  if (until && until.getTime() >= minMs && until.getTime() <= maxUntilMs) {
+    cutoff = until
+  } else if (since) {
+    const dayStartMs = Date.parse(resolveSinceIso(rawSince, now))
+    cutoff = new Date(dayStartMs + BOOKING_DAY_CUTOFF_HOUR * HOUR_MS)
+  }
+  if (!cutoff) {
+    return moscowBookingWindow(now)
+  }
+  return {
+    sinceIso: new Date(cutoff.getTime() - 24 * HOUR_MS).toISOString(),
+    untilIso: cutoff.toISOString(),
+  }
 }
