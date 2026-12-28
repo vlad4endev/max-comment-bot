@@ -614,7 +614,7 @@
     if (path === '/backup') timeoutMs = 300000;
     if (path === '/logs/analyze') timeoutMs = 120000;
     if (path === '/logs/ai-test') timeoutMs = 60000;
-    if (path.indexOf('/telegram-proxy') === 0 && path.indexOf('probe') !== -1) timeoutMs = 120000;
+    if (path.indexOf('/telegram-proxy') === 0) timeoutMs = 180000;
     if (path.indexOf('/vk-chains') === 0 && path.indexOf('check') !== -1) timeoutMs = 25000;
     return authFetch(apiPath(path), {
       method: 'POST',
@@ -9361,15 +9361,48 @@
     return kind || '—';
   }
 
+  function proxyRoleLabel(item, data) {
+    if (item.role === 'active' && data.enabled) return 'Сейчас работает';
+    if (item.role === 'standby') return item.rank === 1 ? 'Лучший запасной' : 'Резерв';
+    if (item.role === 'down') return 'Нет связи';
+    if (item.role === 'unknown') return 'Ещё не проверен';
+    return '';
+  }
+
+  function proxyAnalysisBadge(analysis) {
+    var status = analysis && analysis.status;
+    if (status === 'ok') return '<span class="tg-proxy-badge is-good">Стабильно</span>';
+    if (status === 'degraded') return '<span class="tg-proxy-badge is-poor">Слабая связь</span>';
+    if (status === 'down') return '<span class="tg-proxy-badge is-down">Нет рабочих ключей</span>';
+    if (status === 'scanning') return '<span class="tg-proxy-badge">Идёт анализ</span>';
+    return '<span class="tg-proxy-badge">Ожидание</span>';
+  }
+
   function renderTelegramProxyPanel(data) {
     var d = data || {};
     var runtime = d.runtime || {};
     var proxies = Array.isArray(d.proxies) ? d.proxies : [];
+    var analysis = d.analysis || {};
     var html = '<div class="panel tg-proxy-panel" id="tgProxyPanel">';
     html += sectionHead(
       'Прокси Telegram',
-      'VLESS, Hysteria2, SOCKS5 и HTTP для Bot API и MTProto. Можно сразу заменить все ключи и увидеть, какая связь хорошая, а какая плохая.',
+      'Можно сохранить несколько ключей Hysteria2, VLESS, SOCKS5 и HTTP. Система сама выбирает лучший, следит за сетью и переключается, если ключ перестал работать.',
     );
+
+    html += '<div class="tg-proxy-analysis tg-proxy-analysis-' + esc(analysis.status || 'idle') + '">';
+    html += '<div class="tg-proxy-analysis-top">';
+    html += '<div class="tg-proxy-status-kicker">Мини-анализ сети</div>';
+    html += proxyAnalysisBadge(analysis);
+    html += '</div>';
+    html += '<div class="tg-proxy-analysis-summary">' + esc(analysis.summary || 'Анализ ещё не запускался.') + '</div>';
+    if (Array.isArray(analysis.details) && analysis.details.length) {
+      html += '<ul class="tg-proxy-analysis-details">';
+      analysis.details.forEach(function (line) {
+        html += '<li>' + esc(line) + '</li>';
+      });
+      html += '</ul>';
+    }
+    html += '</div>';
 
     html += '<div class="tg-proxy-status-row">';
     html +=
@@ -9382,7 +9415,7 @@
       if (proxies[i].active) active = proxies[i];
     }
     html += '<div class="tg-proxy-status-card">';
-    html += '<div class="tg-proxy-status-kicker">Активный прокси</div>';
+    html += '<div class="tg-proxy-status-kicker">' + (d.auto_select ? 'Автовыбор' : 'Закреплённый ключ') + '</div>';
     if (!d.enabled) {
       html += '<span class="tg-proxy-badge">Выключен</span>';
     } else if (active) {
@@ -9393,6 +9426,13 @@
         esc(proxyKindLabel(active.kind)) +
         '</div>';
       html += proxyQualityBadge(active.last_probe) + proxyLatencyLabel(active.last_probe);
+      if (d.auto_select && analysis.status === 'ok') {
+        html += '<span class="tg-proxy-ms">система держит лучший рабочий ключ</span>';
+      } else if (d.auto_select && analysis.status === 'down') {
+        html += '<span class="tg-proxy-ms">ищу рабочий ключ среди сохранённых</span>';
+      } else if (d.auto_select && analysis.status === 'degraded') {
+        html += '<span class="tg-proxy-ms">проверяю запасные ключи</span>';
+      }
     } else {
       html += '<span class="tg-proxy-badge">Не выбран</span>';
     }
@@ -9429,13 +9469,19 @@
     html += toggleRow(
       'tg_proxy_enabled',
       'Использовать прокси',
-      'Запросы к Telegram пойдут через выбранное соединение',
+      'Запросы к Telegram пойдут через выбранные ключи',
       !!d.enabled,
+    );
+    html += toggleRow(
+      'tg_proxy_auto',
+      'Автовыбор лучшего ключа',
+      'Если ключ упал или появился более быстрый, система переключится сама',
+      d.auto_select !== false,
     );
 
     html += '<div class="tg-proxy-toolbar">';
     html +=
-      '<button type="button" class="btn btn-ghost btn-sm" id="tgProxyProbeAll"><i data-lucide="activity"></i> Проверить связь</button>';
+      '<button type="button" class="btn btn-ghost btn-sm" id="tgProxyProbeAll"><i data-lucide="activity"></i> Проверить связь и выбрать лучший</button>';
     html += '</div>';
 
     if (proxies.length === 0) {
@@ -9447,7 +9493,9 @@
         html += '<div class="tg-proxy-card' + (item.active && d.enabled ? ' is-active' : '') + '" data-proxy-id="' + esc(item.id) + '">';
         html += '<div class="tg-proxy-card-top">';
         html += '<div>';
-        html += '<div class="tg-proxy-card-name">' + esc(item.name || item.host) + '</div>';
+        html += '<div class="tg-proxy-card-name">' + esc(item.name || item.host);
+        if (item.rank) html += ' <span class="tg-proxy-rank">#' + esc(String(item.rank)) + '</span>';
+        html += '</div>';
         html +=
           '<div class="tg-proxy-card-meta">' +
           esc(proxyKindLabel(item.kind)) +
@@ -9455,6 +9503,8 @@
           esc(item.host + ':' + item.port);
         if (item.security) html += ' · ' + esc(item.security);
         if (item.network && item.network !== 'tcp') html += '/' + esc(item.network);
+        var role = proxyRoleLabel(item, d);
+        if (role) html += ' · ' + esc(role);
         html += '</div>';
         html += '<div class="tg-proxy-card-uri mono">' + esc(item.uri_preview || '') + '</div>';
         html += '</div>';
@@ -9466,9 +9516,14 @@
         html += '<div class="tg-proxy-card-actions">';
         if (!item.active) {
           html +=
-            '<button type="button" class="btn btn-primary btn-sm" data-proxy-act="activate"><i data-lucide="check"></i> Сделать активным</button>';
+            '<button type="button" class="btn btn-primary btn-sm" data-proxy-act="activate"><i data-lucide="check"></i> ' +
+            (d.auto_select ? 'Закрепить этот ключ' : 'Сделать активным') +
+            '</button>';
         } else {
-          html += '<span class="tg-proxy-active-pill">Активен</span>';
+          html +=
+            '<span class="tg-proxy-active-pill">' +
+            (d.auto_select && d.enabled ? 'Автовыбор' : 'Активен') +
+            '</span>';
         }
         html +=
           '<button type="button" class="btn btn-ghost btn-sm" data-proxy-act="probe"><i data-lucide="activity"></i> Проверить</button>';
@@ -9502,6 +9557,28 @@
     return html;
   }
 
+  var tgProxyRefreshTimer = null;
+
+  function scheduleTelegramProxyRefresh(main, data) {
+    if (tgProxyRefreshTimer) {
+      clearTimeout(tgProxyRefreshTimer);
+      tgProxyRefreshTimer = null;
+    }
+    var scanning = data && data.analysis && data.analysis.status === 'scanning';
+    if (!scanning) {
+      var badge = qs('.tg-proxy-analysis .tg-proxy-badge', main);
+      scanning = !!(badge && badge.textContent === 'Идёт анализ');
+    }
+    if (!scanning) return;
+    tgProxyRefreshTimer = setTimeout(function () {
+      tgProxyRefreshTimer = null;
+      if (currentRoute !== 'settings') return;
+      reloadTelegramProxyPanel(main).catch(function () {
+        scheduleTelegramProxyRefresh(main, { analysis: { status: 'scanning' } });
+      });
+    }, 2500);
+  }
+
   function applyTelegramProxyPanel(main, data) {
     var panel = qs('#tgProxyPanel', main);
     if (!panel) return;
@@ -9512,6 +9589,7 @@
     panel.replaceWith(next);
     bindTelegramProxyPanel(main);
     refreshIcons();
+    scheduleTelegramProxyRefresh(main, data);
   }
 
   function reloadTelegramProxyPanel(main) {
@@ -9525,10 +9603,15 @@
     var panel = qs('#tgProxyPanel', main);
     if (!panel) return;
     bindToggleRows(panel, function (key, on) {
-      if (key !== 'tg_proxy_enabled') return;
-      postJson('/telegram-proxy', { enabled: on })
+      if (key !== 'tg_proxy_enabled' && key !== 'tg_proxy_auto') return;
+      var payload = key === 'tg_proxy_auto' ? { auto_select: on } : { enabled: on };
+      postJson('/telegram-proxy', payload)
         .then(function (data) {
           applyTelegramProxyPanel(main, data);
+          if (key === 'tg_proxy_auto') {
+            showToast(on ? 'Автовыбор включён, система выберет лучший ключ' : 'Автовыбор выключен, ключ закреплён', 'success');
+            return;
+          }
           showToast(on ? 'Прокси включён' : 'Прокси выключен, Telegram напрямую', 'success');
         })
         .catch(function (e) {
@@ -9544,7 +9627,10 @@
         postJson('/telegram-proxy/probe', {})
           .then(function (data) {
             applyTelegramProxyPanel(main, data);
-            showToast('Проверка связи завершена', 'success');
+            showToast(
+              data && data.auto_select ? 'Проверка завершена, выбран лучший ключ' : 'Проверка связи завершена',
+              'success',
+            );
           })
           .catch(function (e) {
             showToast(e.message || 'Не удалось проверить', 'error');
@@ -9572,7 +9658,7 @@
             postJson('/telegram-proxy/replace', { text: text })
               .then(function (data) {
                 applyTelegramProxyPanel(main, data);
-                showToast('Ключи обновлены', 'success');
+                showToast('Ключи обновлены, система выбрала лучший', 'success');
               })
               .catch(function (e) {
                 showToast(e.message || 'Не удалось заменить ключи', 'error');
@@ -9618,7 +9704,7 @@
         var act = btn.getAttribute('data-proxy-act');
         if (!id || !act) return;
         if (act === 'delete') {
-          showConfirm('Удалить прокси?', 'Соединение будет убрано из списка. Активный ключ переключится на следующий.', function () {
+          showConfirm('Удалить прокси?', 'Соединение будет убрано из списка. Если автовыбор включён, система подхватит лучший оставшийся ключ.', function () {
             deleteReq('/telegram-proxy/items/' + encodeURIComponent(id))
               .then(function (data) {
                 applyTelegramProxyPanel(main, data);
@@ -9638,7 +9724,7 @@
         req
           .then(function (data) {
             applyTelegramProxyPanel(main, data);
-            showToast(act === 'activate' ? 'Прокси включён' : 'Проверка готова', 'success');
+            showToast(act === 'activate' ? 'Ключ закреплён, автовыбор выключен' : 'Проверка готова', 'success');
           })
           .catch(function (e) {
             showToast(e.message || 'Ошибка', 'error');
@@ -9826,6 +9912,7 @@
         html += '</div>';
         main.innerHTML = html;
         bindTelegramProxyPanel(main);
+        scheduleTelegramProxyRefresh(main, proxy);
         bindToggleRows(main, null);
         bindAiOperatorPanel(main, logAi);
         loadPasskeyPanel(qs('#passkeyPanel', main));

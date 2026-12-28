@@ -6543,6 +6543,63 @@ tbody tr:hover td {
   margin-bottom: 0.75rem;
 }
 
+.tg-proxy-analysis {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.85rem 0.95rem;
+  margin-bottom: 0.9rem;
+  background: var(--bg-elevated);
+}
+
+.tg-proxy-analysis-ok {
+  border-color: var(--success-muted);
+}
+
+.tg-proxy-analysis-degraded {
+  border-color: var(--warning-muted);
+}
+
+.tg-proxy-analysis-down {
+  border-color: var(--danger-muted);
+}
+
+.tg-proxy-analysis-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.4rem;
+}
+
+.tg-proxy-analysis-summary {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.tg-proxy-analysis-details {
+  margin: 0.45rem 0 0;
+  padding-left: 1.1rem;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}
+
+.tg-proxy-analysis-details li + li {
+  margin-top: 0.2rem;
+}
+
+.tg-proxy-rank {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0.35rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+
 .tg-proxy-status-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));

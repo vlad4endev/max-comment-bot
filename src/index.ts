@@ -24,6 +24,10 @@ import { commentStore } from './services/commentStore'
 import { adminRuntimeSettingsStore } from './services/adminRuntimeSettingsStore'
 import { logAiSettingsStore } from './services/logAiSettingsStore'
 import { telegramProxyStore } from './services/telegramProxyStore'
+import {
+  startTelegramProxyAutoSelect,
+  stopTelegramProxyAutoSelect,
+} from './services/telegramProxyAutoSelect'
 import { invalidatePersistentMtprotoClient } from './services/telegramUserArchive'
 import {
   applyTelegramProxyRuntime,
@@ -204,6 +208,7 @@ async function main(): Promise<void> {
 
   await applyTelegramProxyRuntime()
   startTelegramProxyWatchdog()
+  startTelegramProxyAutoSelect()
   await integrationsStore.load()
   await ensureAdminPanelStateLoaded()
   await repairLegacyMiniappTgChains()
@@ -265,11 +270,13 @@ async function main(): Promise<void> {
   startTelegramHealthMonitor()
   process.once('SIGINT', () => {
     stopTelegramHealthMonitor()
+    stopTelegramProxyAutoSelect()
     stopTelegramProxyWatchdog()
     stopUserVisibleHealthMonitor()
   })
   process.once('SIGTERM', () => {
     stopTelegramHealthMonitor()
+    stopTelegramProxyAutoSelect()
     stopTelegramProxyWatchdog()
     stopUserVisibleHealthMonitor()
   })
