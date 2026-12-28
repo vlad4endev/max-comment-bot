@@ -10,6 +10,7 @@ data/subscribers.json
 data/mtproto-config.json
 data/log-ai-config.json
 data/telegram-proxies.json
+data/public-api-keys.json
 data/xray-telegram.json
 data/xray-telegram-probe.json
 data/hysteria-telegram.yaml

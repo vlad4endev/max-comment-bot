@@ -46,6 +46,11 @@ import {
   retryDeadLetter,
 } from '../services/commentDeadLetterStore'
 import { ackUserIncident, countOpenUserIncidents, listOpenUserIncidents } from '../services/userIncidentStore'
+import {
+  createPublicApiKey,
+  listPublicApiKeys,
+  revokePublicApiKey,
+} from '../services/publicApiKeyStore'
 import { getUserVisibleReady } from '../services/userVisibleHealth'
 import { isPostCommentsClosedInMax, postStore } from '../services/postStore'
 import { commentsClosedInMaxMessage } from '../services/commentsBookingService'
@@ -2715,6 +2720,55 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
     disabledAdminStore.disableUser(userId)
     fullyRemoveUserFromBot(userId)
     res.json({ ok: true })
+  })
+
+  secured.get('/api-keys', (_req, res) => {
+    res.json({ keys: listPublicApiKeys() })
+  })
+
+  secured.post('/api-keys', async (req, res) => {
+    const body = req.body
+    const name = isRecord(body) ? parseNonEmptyString(body.name) : null
+    if (!name) {
+      res.status(400).json({ error: 'name required' })
+      return
+    }
+    try {
+      const created = await createPublicApiKey({
+        name,
+        scopes: isRecord(body) ? body.scopes : undefined,
+      })
+      res.json({
+        ok: true,
+        key: created.key,
+        record: created.record,
+        warning: 'Сохраните ключ сейчас: повторно он не показывается.',
+      })
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'failed'
+      logger.error('admin /api-keys create failed', err)
+      res.status(400).json({ error: message })
+    }
+  })
+
+  secured.delete('/api-keys/:id', async (req, res) => {
+    const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id
+    const id = parseNonEmptyString(raw)
+    if (!id) {
+      res.status(400).json({ error: 'invalid id' })
+      return
+    }
+    try {
+      const ok = await revokePublicApiKey(id)
+      if (!ok) {
+        res.status(404).json({ error: 'not found' })
+        return
+      }
+      res.json({ ok: true })
+    } catch (err: unknown) {
+      logger.error('admin /api-keys revoke failed', err)
+      res.status(500).json({ error: 'internal error' })
+    }
   })
 
   secured.get('/logs/incidents', (_req, res) => {

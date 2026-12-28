@@ -34,6 +34,7 @@ export class StateManager {
     this.cleanupTimer = setInterval(() => {
       this.runCleanup()
     }, CLEANUP_INTERVAL_MS)
+    this.cleanupTimer.unref()
   }
 
   /**
