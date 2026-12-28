@@ -13,6 +13,15 @@ import {
   type ProxyKind,
 } from '../utils/vlessUri'
 import { atomicWriteFile } from '../utils/atomicFile'
+import {
+  buildNetworkAnalysis,
+  proxyRole,
+  rankProxies,
+  scoreProxy,
+  type NetworkAnalysis,
+  type ProxyRole,
+  type SelectableProxy,
+} from './telegramProxySelect'
 
 const CONFIG_PATH = join(process.cwd(), 'data', 'telegram-proxies.json')
 const MAX_PROXIES = 40
@@ -41,14 +50,23 @@ export interface TelegramProxyRecord {
   password: string
   created_at: string
   last_probe: ProxyProbeSnapshot | null
+  fail_streak: number
+  success_streak: number
+  ewma_latency_ms: number | null
 }
 
 export interface TelegramProxyState {
   enabled: boolean
+  autoSelect: boolean
   activeId: string | null
   localSocksPort: number
   proxies: TelegramProxyRecord[]
   directProbe: ProxyProbeSnapshot | null
+  lastSwitchAt: string | null
+  lastSwitchReason: string | null
+  lastSwitchFromId: string | null
+  lastSwitchToId: string | null
+  scanning: boolean
   updatedAt: string
 }
 
@@ -64,26 +82,62 @@ export interface TelegramProxyPublicItem {
   uri_preview: string
   active: boolean
   last_probe: ProxyProbeSnapshot | null
+  fail_streak: number
+  success_streak: number
+  ewma_latency_ms: number | null
+  score: number
+  rank: number
+  role: ProxyRole
 }
 
 export interface TelegramProxyPublicState {
   enabled: boolean
+  auto_select: boolean
   active_id: string | null
   local_socks_port: number
   proxies: TelegramProxyPublicItem[]
   direct_probe: ProxyProbeSnapshot | null
+  last_switch_at: string | null
+  last_switch_reason: string | null
+  last_switch_from_id: string | null
+  last_switch_to_id: string | null
+  analysis: NetworkAnalysis
   updated_at: string
 }
 
 function emptyState(): TelegramProxyState {
   return {
     enabled: false,
+    autoSelect: true,
     activeId: null,
     localSocksPort: 10808,
     proxies: [],
     directProbe: null,
+    lastSwitchAt: null,
+    lastSwitchReason: null,
+    lastSwitchFromId: null,
+    lastSwitchToId: null,
+    scanning: false,
     updatedAt: new Date().toISOString(),
   }
+}
+
+function toSelectable(item: TelegramProxyRecord): SelectableProxy {
+  return {
+    id: item.id,
+    name: item.name,
+    kind: item.kind,
+    last_probe: item.last_probe,
+    fail_streak: item.fail_streak,
+    ewma_latency_ms: item.ewma_latency_ms,
+  }
+}
+
+function nextEwma(prev: number | null, latency: number): number {
+  if (prev == null || !Number.isFinite(prev)) {
+    return Math.round(latency)
+  }
+  return Math.round(prev * 0.7 + latency * 0.3)
 }
 
 function maskSecret(value: string): string {
@@ -108,6 +162,9 @@ function recordFromParsed(parsed: ParsedProxyInput, id?: string): TelegramProxyR
       password: '',
       created_at: now,
       last_probe: null,
+      fail_streak: 0,
+      success_streak: 0,
+      ewma_latency_ms: null,
     }
   }
   if (parsed.kind === 'hysteria2') {
@@ -122,6 +179,9 @@ function recordFromParsed(parsed: ParsedProxyInput, id?: string): TelegramProxyR
       password: '',
       created_at: now,
       last_probe: null,
+      fail_streak: 0,
+      success_streak: 0,
+      ewma_latency_ms: null,
     }
   }
   const scheme = parsed.kind === 'socks5' ? 'socks5' : 'http'
@@ -140,6 +200,9 @@ function recordFromParsed(parsed: ParsedProxyInput, id?: string): TelegramProxyR
     password: parsed.password,
     created_at: now,
     last_probe: null,
+    fail_streak: 0,
+    success_streak: 0,
+    ewma_latency_ms: null,
   }
 }
 
@@ -193,6 +256,13 @@ function parseStoredProxy(raw: unknown): TelegramProxyRecord | null {
     password: typeof raw.password === 'string' ? raw.password : '',
     created_at: typeof raw.created_at === 'string' ? raw.created_at : new Date().toISOString(),
     last_probe: parseProbe(raw.last_probe),
+    fail_streak: typeof raw.fail_streak === 'number' && Number.isFinite(raw.fail_streak) ? Math.max(0, Math.round(raw.fail_streak)) : 0,
+    success_streak:
+      typeof raw.success_streak === 'number' && Number.isFinite(raw.success_streak)
+        ? Math.max(0, Math.round(raw.success_streak))
+        : 0,
+    ewma_latency_ms:
+      typeof raw.ewma_latency_ms === 'number' && Number.isFinite(raw.ewma_latency_ms) ? raw.ewma_latency_ms : null,
   }
 }
 
@@ -226,10 +296,16 @@ class TelegramProxyStore {
       const activeId = typeof parsed.activeId === 'string' ? parsed.activeId : null
       this.state = {
         enabled: parsed.enabled === true,
+        autoSelect: parsed.autoSelect !== false,
         activeId: activeId && proxies.some((item) => item.id === activeId) ? activeId : (proxies[0]?.id ?? null),
         localSocksPort: Math.min(MAX_SOCKS_PORT, Math.max(MIN_SOCKS_PORT, Math.round(localSocksPort))),
         proxies: proxies.slice(0, MAX_PROXIES),
         directProbe: parseProbe(parsed.directProbe),
+        lastSwitchAt: typeof parsed.lastSwitchAt === 'string' ? parsed.lastSwitchAt : null,
+        lastSwitchReason: typeof parsed.lastSwitchReason === 'string' ? parsed.lastSwitchReason : null,
+        lastSwitchFromId: typeof parsed.lastSwitchFromId === 'string' ? parsed.lastSwitchFromId : null,
+        lastSwitchToId: typeof parsed.lastSwitchToId === 'string' ? parsed.lastSwitchToId : null,
+        scanning: false,
         updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
       }
       await this.seedFromEnvIfEmpty()
@@ -243,15 +319,46 @@ class TelegramProxyStore {
     }
   }
 
-  toPublic(): TelegramProxyPublicState {
+  toPublic(applyError: string | null = null): TelegramProxyPublicState {
+    const selectable = this.state.proxies.map(toSelectable)
+    const ranked = rankProxies(selectable)
+    const rankById = new Map(ranked.map((item, index) => [item.id, index + 1]))
     return {
       enabled: this.state.enabled,
+      auto_select: this.state.autoSelect,
       active_id: this.state.activeId,
       local_socks_port: this.state.localSocksPort,
-      proxies: this.state.proxies.map((item) => this.toPublicItem(item)),
+      proxies: this.state.proxies.map((item) => this.toPublicItem(item, rankById.get(item.id) ?? 0)),
       direct_probe: this.state.directProbe,
+      last_switch_at: this.state.lastSwitchAt,
+      last_switch_reason: this.state.lastSwitchReason,
+      last_switch_from_id: this.state.lastSwitchFromId,
+      last_switch_to_id: this.state.lastSwitchToId,
+      analysis: this.buildAnalysis(applyError),
       updated_at: this.state.updatedAt,
     }
+  }
+
+  buildAnalysis(applyError: string | null = null): NetworkAnalysis {
+    const from = this.state.lastSwitchFromId
+      ? this.state.proxies.find((item) => item.id === this.state.lastSwitchFromId)
+      : null
+    const to = this.state.lastSwitchToId
+      ? this.state.proxies.find((item) => item.id === this.state.lastSwitchToId)
+      : null
+    return buildNetworkAnalysis({
+      enabled: this.state.enabled,
+      autoSelect: this.state.autoSelect,
+      scanning: this.state.scanning,
+      activeId: this.state.activeId,
+      items: this.state.proxies.map(toSelectable),
+      directProbe: this.state.directProbe,
+      lastSwitchAt: this.state.lastSwitchAt,
+      lastSwitchReason: this.state.lastSwitchReason,
+      lastSwitchFromName: from?.name ?? null,
+      lastSwitchToName: to?.name ?? null,
+      applyError,
+    })
   }
 
   async setEnabled(enabled: boolean): Promise<TelegramProxyState> {
@@ -261,6 +368,20 @@ class TelegramProxyStore {
     }
     await this.persist()
     return this.state
+  }
+
+  async setAutoSelect(autoSelect: boolean): Promise<TelegramProxyState> {
+    this.state.autoSelect = autoSelect
+    await this.persist()
+    return this.state
+  }
+
+  async setScanning(scanning: boolean): Promise<void> {
+    if (this.state.scanning === scanning) {
+      return
+    }
+    this.state.scanning = scanning
+    await this.persist()
   }
 
   async setLocalSocksPort(port: number): Promise<TelegramProxyState> {
@@ -403,15 +524,30 @@ class TelegramProxyStore {
     await this.persist()
   }
 
-  async activate(id: string): Promise<TelegramProxyRecord> {
+  async activate(id: string, opts?: { autoSelect?: boolean }): Promise<TelegramProxyRecord> {
     const item = this.state.proxies.find((row) => row.id === id)
     if (!item) {
       throw new Error('Прокси не найден')
     }
     this.state.activeId = id
     this.state.enabled = true
+    if (opts?.autoSelect !== undefined) {
+      this.state.autoSelect = opts.autoSelect
+    }
     await this.persist()
     return item
+  }
+
+  async recordSwitch(input: {
+    fromId: string | null
+    toId: string
+    reason: string
+  }): Promise<void> {
+    this.state.lastSwitchAt = new Date().toISOString()
+    this.state.lastSwitchFromId = input.fromId
+    this.state.lastSwitchToId = input.toId
+    this.state.lastSwitchReason = input.reason
+    await this.persist()
   }
 
   async setItemProbe(id: string, probe: ProxyProbeSnapshot): Promise<void> {
@@ -420,7 +556,38 @@ class TelegramProxyStore {
       return
     }
     item.last_probe = probe
+    if (probe.telegram_ok) {
+      item.fail_streak = 0
+      item.success_streak += 1
+      if (probe.latency_ms != null) {
+        item.ewma_latency_ms = nextEwma(item.ewma_latency_ms, probe.latency_ms)
+      }
+    } else {
+      item.fail_streak += 1
+      item.success_streak = 0
+    }
     await this.persist()
+  }
+
+  async markItemFailed(id: string, error: string): Promise<void> {
+    const item = this.state.proxies.find((row) => row.id === id)
+    if (!item) {
+      return
+    }
+    if (item.last_probe && !item.last_probe.telegram_ok) {
+      item.fail_streak += 1
+      item.success_streak = 0
+      await this.persist()
+      return
+    }
+    await this.setItemProbe(id, {
+      at: new Date().toISOString(),
+      quality: 'down',
+      latency_ms: null,
+      telegram_ok: false,
+      server_ok: item.last_probe?.server_ok === true,
+      error,
+    })
   }
 
   async setDirectProbe(probe: ProxyProbeSnapshot): Promise<void> {
@@ -432,7 +599,7 @@ class TelegramProxyStore {
     return this.state.proxies.find((item) => item.id === id) ?? null
   }
 
-  toPublicItem(item: TelegramProxyRecord): TelegramProxyPublicItem {
+  toPublicItem(item: TelegramProxyRecord, rank = 0): TelegramProxyPublicItem {
     let security: string | null = null
     let network: string | null = null
     let uriPreview = item.uri
@@ -471,6 +638,12 @@ class TelegramProxyStore {
       uri_preview: uriPreview,
       active: this.state.activeId === item.id,
       last_probe: item.last_probe,
+      fail_streak: item.fail_streak,
+      success_streak: item.success_streak,
+      ewma_latency_ms: item.ewma_latency_ms,
+      score: scoreProxy(toSelectable(item)),
+      rank,
+      role: proxyRole(toSelectable(item), this.state.activeId),
     }
   }
 

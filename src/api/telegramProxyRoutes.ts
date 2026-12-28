@@ -1,8 +1,13 @@
 import express from 'express'
 
 import { probeAllTelegramProxies, probeDirectTelegram, probeProxyRecord } from '../services/telegramProxyHealth'
+import { runTelegramProxyAutoPass } from '../services/telegramProxyAutoSelect'
 import { telegramProxyStore } from '../services/telegramProxyStore'
-import { applyTelegramProxyRuntime, describeActiveProxyRuntime } from '../utils/telegramProxyRuntime'
+import {
+  applyTelegramProxyRuntime,
+  describeActiveProxyRuntime,
+  getTelegramProxyApplyError,
+} from '../utils/telegramProxyRuntime'
 import { logger } from '../utils/logger'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -22,13 +27,24 @@ function parsePort(value: unknown): number | null {
 
 function publicPayload() {
   return {
-    ...telegramProxyStore.toPublic(),
+    ...telegramProxyStore.toPublic(getTelegramProxyApplyError()),
     runtime: describeActiveProxyRuntime(),
   }
 }
 
-async function applyAndRespond(res: express.Response, status = 200): Promise<void> {
+async function applyAndRespond(
+  res: express.Response,
+  status = 200,
+  auto?: { probeAll?: boolean },
+): Promise<void> {
   await applyTelegramProxyRuntime()
+  if (telegramProxyStore.getState().enabled) {
+    await runTelegramProxyAutoPass({
+      probeAll: auto?.probeAll === true,
+      failoverIfNeeded: Boolean(getTelegramProxyApplyError()),
+      reason: 'изменение настроек прокси',
+    })
+  }
   res.status(status).json(publicPayload())
 }
 
@@ -49,6 +65,9 @@ export function createTelegramProxyRouter(): express.Router {
       if (body.enabled !== undefined) {
         await telegramProxyStore.setEnabled(body.enabled === true)
       }
+      if (body.auto_select !== undefined) {
+        await telegramProxyStore.setAutoSelect(body.auto_select === true)
+      }
       if (body.local_socks_port !== undefined) {
         const port = parsePort(body.local_socks_port)
         if (port === null) {
@@ -57,7 +76,8 @@ export function createTelegramProxyRouter(): express.Router {
         }
         await telegramProxyStore.setLocalSocksPort(port)
       }
-      await applyAndRespond(res)
+      const scanAll = body.enabled === true || body.auto_select === true
+      await applyAndRespond(res, 200, { probeAll: scanAll })
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Не удалось сохранить'
       res.status(400).json({ error: message })
@@ -70,7 +90,8 @@ export function createTelegramProxyRouter(): express.Router {
       const text = isRecord(body) && typeof body.text === 'string' ? body.text : ''
       await telegramProxyStore.replaceAllFromText(text)
       await telegramProxyStore.setEnabled(true)
-      await applyAndRespond(res)
+      await telegramProxyStore.setAutoSelect(true)
+      await applyAndRespond(res, 200, { probeAll: true })
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Не удалось заменить ключи'
       res.status(400).json({ error: message })
@@ -87,7 +108,7 @@ export function createTelegramProxyRouter(): express.Router {
       const name = typeof body.name === 'string' ? body.name : undefined
       if (typeof body.uri === 'string' && body.uri.trim()) {
         await telegramProxyStore.addFromInput(body.uri, name)
-        await applyAndRespond(res, 201)
+        await applyAndRespond(res, 201, { probeAll: telegramProxyStore.getState().autoSelect })
         return
       }
       const kind = body.kind === 'http' ? 'http' : 'socks5'
@@ -105,7 +126,7 @@ export function createTelegramProxyRouter(): express.Router {
         password: typeof body.password === 'string' ? body.password : '',
         name,
       })
-      await applyAndRespond(res, 201)
+      await applyAndRespond(res, 201, { probeAll: telegramProxyStore.getState().autoSelect })
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Не удалось добавить прокси'
       res.status(400).json({ error: message })
@@ -138,7 +159,7 @@ export function createTelegramProxyRouter(): express.Router {
   router.delete('/items/:id', async (req, res) => {
     try {
       await telegramProxyStore.removeItem(String(req.params.id ?? ''))
-      await applyAndRespond(res)
+      await applyAndRespond(res, 200, { probeAll: telegramProxyStore.getState().autoSelect })
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Не удалось удалить'
       res.status(400).json({ error: message })
@@ -147,8 +168,9 @@ export function createTelegramProxyRouter(): express.Router {
 
   router.post('/items/:id/activate', async (req, res) => {
     try {
-      await telegramProxyStore.activate(String(req.params.id ?? ''))
-      await applyAndRespond(res)
+      await telegramProxyStore.activate(String(req.params.id ?? ''), { autoSelect: false })
+      await applyTelegramProxyRuntime()
+      res.json(publicPayload())
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Не удалось включить прокси'
       res.status(400).json({ error: message })
@@ -158,6 +180,9 @@ export function createTelegramProxyRouter(): express.Router {
   router.post('/probe', async (_req, res) => {
     try {
       await probeAllTelegramProxies()
+      if (telegramProxyStore.getState().enabled) {
+        await runTelegramProxyAutoPass({ reason: 'ручная проверка связи' })
+      }
       res.json(publicPayload())
     } catch (err: unknown) {
       logger.warn('telegram proxy probe-all failed', { err })
@@ -184,6 +209,9 @@ export function createTelegramProxyRouter(): express.Router {
         return
       }
       await probeProxyRecord(item)
+      if (telegramProxyStore.getState().enabled && telegramProxyStore.getState().autoSelect) {
+        await runTelegramProxyAutoPass({ reason: 'проверка ключа' })
+      }
       res.json(publicPayload())
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Не удалось проверить связь'

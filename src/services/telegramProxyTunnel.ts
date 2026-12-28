@@ -263,7 +263,7 @@ function waitForLocalPort(
       else resolve()
     }
     const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
-      const logs = getLogs?.().trim()
+      const logs = getLogs?.().replace(/\u001B\[[0-9;]*m/g, '').trim()
       finish(
         new Error(
           `${label} вышел до SOCKS (code=${code ?? 'null'} signal=${signal ?? 'null'})${logs ? `: ${logs}` : ''}`,

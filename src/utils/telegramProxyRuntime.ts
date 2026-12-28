@@ -30,6 +30,8 @@ let httpsAgent: HttpAgent | undefined
 let pollHttpAgent: HttpAgent | undefined
 let pollHttpsAgent: HttpAgent | undefined
 let changeHandler: (() => void) | null = null
+let recoveryHandler: (() => Promise<void>) | null = null
+let watchdogHandler: (() => Promise<void>) | null = null
 let lastApplyError: string | null = null
 let applyInFlight: Promise<void> | null = null
 let watchdogTimer: ReturnType<typeof setInterval> | null = null
@@ -37,6 +39,30 @@ let tunnelExitHooked = false
 
 export function setTelegramProxyChangeHandler(handler: () => void): void {
   changeHandler = handler
+}
+
+export function setTelegramProxyRecoveryHandler(handler: (() => Promise<void>) | null): void {
+  recoveryHandler = handler
+}
+
+export function setTelegramProxyWatchdogHandler(handler: (() => Promise<void>) | null): void {
+  watchdogHandler = handler
+}
+
+async function recoverOrReapply(): Promise<void> {
+  if (recoveryHandler) {
+    await recoveryHandler()
+    return
+  }
+  await ensureTelegramProxyRuntime()
+}
+
+async function watchdogTick(): Promise<void> {
+  if (watchdogHandler) {
+    await watchdogHandler()
+    return
+  }
+  await ensureTelegramProxyRuntime()
 }
 
 export function isTelegramProxyRequired(): boolean {
@@ -87,7 +113,9 @@ function hookTunnelExitOnce(): void {
     pollHttpAgent = undefined
     pollHttpsAgent = undefined
     notifyChanged()
-    void ensureTelegramProxyRuntime()
+    void recoverOrReapply().catch((err: unknown) => {
+      logger.warn('[telegramProxy] recovery after tunnel exit failed', err)
+    })
   })
 }
 
@@ -281,7 +309,7 @@ export function startTelegramProxyWatchdog(): void {
   }
   hookTunnelExitOnce()
   watchdogTimer = setInterval(() => {
-    void ensureTelegramProxyRuntime().catch((err: unknown) => {
+    void watchdogTick().catch((err: unknown) => {
       logger.warn('[telegramProxy] watchdog reapply failed', err)
     })
   }, 15_000)
