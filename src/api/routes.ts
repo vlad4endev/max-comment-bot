@@ -1362,7 +1362,9 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
       res.status(400).json({ error: 'invalid body' })
       return
     }
-    const userId = parsePositiveInt(body.user_id)
+    const claimedUserId = parsePositiveInt(body.user_id)
+    const verifiedUserId = resolveVerifiedMiniappUserId(req)
+    const userId = verifiedUserId ?? claimedUserId
     if (!userId) {
       res.status(400).json({ error: 'missing or invalid user_id' })
       return
@@ -1372,7 +1374,8 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
     const wasAlreadySubscribed = subscriberStore.hasSubscriber(userId)
 
     logger.info('register-subscriber called', {
-      userId: body.user_id,
+      userId,
+      claimedUserId: body.user_id,
       chatId: body.chat_id,
       source: body.source,
       wasAlreadySubscribed,
@@ -1380,8 +1383,9 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
 
     if (isTelegramMiniappPlatform(req)) {
       telegramBotUserStore.markStarted({ id: userId })
+    } else {
+      subscriberStore.addSubscriber(userId)
     }
-    subscriberStore.addSubscriber(userId)
     logger.info('subscriber registered', { userId, chatId, source })
     res.json({ ok: true })
   })
@@ -2969,11 +2973,19 @@ export function createCommentApiRouter(deps: CommentApiRouterDeps): express.Rout
         chatId,
       })
     }
+    const commentFromTelegram = isTelegramMiniappPlatform(req)
+    if (commentFromTelegram) {
+      telegramBotUserStore.markStarted({ id: userId })
+    } else {
+      subscriberStore.addSubscriber(userId)
+    }
+
     const saved = commentStore.saveComment({
       post_id: post.post_id,
       user_id: userId,
       username: saveUsername,
       text,
+      author_platform: commentFromTelegram ? 'telegram' : 'max',
       ...(photoUrls.length > 0 ? { photo_urls: photoUrls } : {}),
       ...(avatarUrl ? { avatar_url: avatarUrl } : {}),
       ...(postedAsChannel ? { posted_as_channel: true } : {}),

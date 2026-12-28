@@ -75,6 +75,11 @@ export interface Comment {
   max_comment_id?: string
   /** Источник комментария: miniapp/max, telegram thread или VK. */
   source?: 'telegram' | 'max' | 'vk'
+  /**
+   * Где автор написал комментарий в Mini App.
+   * Нужен, чтобы ответ канала ушёл в тот же бот: MAX или Telegram.
+   */
+  author_platform?: 'max' | 'telegram'
   /** Синхронизирован с другой платформой. */
   synced?: boolean
   /** ID ответа администратора, отправленного в TG-тред. */
@@ -235,7 +240,15 @@ function normalizeCommentFromDisk(raw: unknown): Comment | null {
   if (
     o.source !== undefined &&
     o.source !== 'telegram' &&
-    o.source !== 'max'
+    o.source !== 'max' &&
+    o.source !== 'vk'
+  ) {
+    return null
+  }
+  if (
+    o.author_platform !== undefined &&
+    o.author_platform !== 'max' &&
+    o.author_platform !== 'telegram'
   ) {
     return null
   }
@@ -297,6 +310,9 @@ function normalizeCommentFromDisk(raw: unknown): Comment | null {
       : {}),
     ...(o.posted_as_channel === true ? { posted_as_channel: true } : {}),
     ...(o.source === 'telegram' || o.source === 'max' || o.source === 'vk' ? { source: o.source } : {}),
+    ...(o.author_platform === 'telegram' || o.author_platform === 'max'
+      ? { author_platform: o.author_platform }
+      : {}),
     ...(typeof o.tg_comment_id === 'number' && o.tg_comment_id > 0
       ? { tg_comment_id: o.tg_comment_id }
       : {}),

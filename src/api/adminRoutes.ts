@@ -50,6 +50,7 @@ import { getUserVisibleReady } from '../services/userVisibleHealth'
 import { isPostCommentsClosedInMax, postStore } from '../services/postStore'
 import { commentsClosedInMaxMessage } from '../services/commentsBookingService'
 import { propagateChannelReply } from '../services/channelReplyService'
+import { sendUserDirectMessage } from '../services/notificationService'
 import { stateManager } from '../services/stateManager'
 import { subscriberStore } from '../services/subscriberStore'
 import { channelSubscriberSnapshotStore } from '../services/channelSubscriberSnapshotStore'
@@ -2693,7 +2694,7 @@ export function createAdminRouter(deps: AdminRouterDeps): express.Router {
       return
     }
     try {
-      await deps.bot.api.sendMessageToUser(userId, text)
+      await sendUserDirectMessage(deps.bot, userId, text)
       res.json({ ok: true })
     } catch (err: unknown) {
       logger.warn('admin /users/notify failed', { userId, err })

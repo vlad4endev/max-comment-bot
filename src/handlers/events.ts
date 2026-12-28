@@ -1059,6 +1059,9 @@ export function registerEventHandlers(bot: Bot): void {
     const chatId = resolveMessageChatId(message, user.user_id)
     const text = message.body.text?.trim() ?? ''
     const isPrivateDialog = message.recipient?.chat_type === 'dialog'
+    if (isPrivateDialog) {
+      stateManager.setUserPrivateChatId(user.user_id, chatId)
+    }
 
     captureSharedContact(ctx.contactInfo, message, user.user_id)
 
