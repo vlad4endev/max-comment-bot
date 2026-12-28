@@ -16,6 +16,7 @@ import {
   createIntegrationsAnalyticsRouter,
   createIntegrationsRouter,
 } from '../api/integrationsRoutes'
+import { createPublicApiRouter } from '../api/publicApiRoutes'
 import { createCommentApiRouter } from '../api/routes'
 import { isAdminPanelSessionValid, parseCookieHeader } from '../middleware/adminAuth'
 import { config } from '../config'
@@ -313,6 +314,8 @@ export function createHttpApp(options: HttpAppOptions): express.Express {
   app.use('/api/integrations', createIntegrationsRouter(integrationsDeps))
   app.use('/api/flows', createFlowsRouter(integrationsDeps))
   app.use('/api/integrations-analytics', createIntegrationsAnalyticsRouter())
+
+  app.use('/api/v1', createPublicApiRouter())
 
   app.use('/api', createCommentApiRouter({ bot: options.bot }))
 

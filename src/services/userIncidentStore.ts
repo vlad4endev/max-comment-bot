@@ -247,21 +247,42 @@ export function recordUserIncident(input: UserIncidentInput): void {
 }
 
 export function listOpenUserIncidents(limit = 20): UserIncidentRow[] {
+  return listUserIncidents({ status: 'open', limit, maxLimit: MAX_OPEN_LIST })
+}
+
+export function listUserIncidents(options: {
+  status?: 'open' | 'acked' | 'all'
+  limit?: number
+  maxLimit?: number
+} = {}): UserIncidentRow[] {
   try {
     if (!ensureSchema()) {
       return []
     }
-    const capped = Math.min(Math.max(1, limit), MAX_OPEN_LIST)
+    const maxLimit = options.maxLimit ?? 200
+    const capped = Math.min(Math.max(1, options.limit ?? 50), maxLimit)
+    const status = options.status ?? 'open'
+    if (status === 'all') {
+      return getDb()
+        .prepare(
+          `SELECT id, source, route, user_message, raw_error, platform, chat_id, post_id,
+                  hit_count, first_seen_at, last_seen_at, status
+           FROM user_incidents
+           ORDER BY last_seen_at DESC
+           LIMIT ?`,
+        )
+        .all(capped) as UserIncidentRow[]
+    }
     return getDb()
       .prepare(
         `SELECT id, source, route, user_message, raw_error, platform, chat_id, post_id,
                 hit_count, first_seen_at, last_seen_at, status
          FROM user_incidents
-         WHERE status = 'open'
+         WHERE status = ?
          ORDER BY last_seen_at DESC
          LIMIT ?`,
       )
-      .all(capped) as UserIncidentRow[]
+      .all(status, capped) as UserIncidentRow[]
   } catch (err: unknown) {
     logger.warn('[userIncident] list failed', err)
     return []
